@@ -64,6 +64,14 @@ async function check(engine) {
     assert.deepEqual(writes, []);
     assert.equal(await wake.inputValue(), '');
 
+    await page.clock.setSystemTime(new Date('2026-11-13T23:36:00Z'));
+    await wake.tap();
+    await dialog.waitFor();
+    assert.equal(await time.inputValue(), '08:00');
+    await dialog.getByRole('button', { name: 'Cancel' }).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(writes, []);
+
     const initialRead = page.waitForResponse(response => response.url().includes('/api/day/' + firstDay));
     blockReads = false;
     releaseDay();
@@ -75,6 +83,11 @@ async function check(engine) {
     assert.deepEqual(writes, [[firstDay, '08:20']]);
     assert.equal(await wake.inputValue(), '08:20');
     assert(await page.locator('#field-wake .measurement-complete').isVisible());
+    await wake.tap();
+    await dialog.waitFor();
+    assert.equal(await time.inputValue(), '08:20');
+    await dialog.getByRole('button', { name: 'Cancel' }).tap();
+    await dialog.waitFor({ state: 'hidden' });
 
     await page.evaluate(({ day, rows }) => {
       localStorage.setItem('td:' + day, JSON.stringify(rows));

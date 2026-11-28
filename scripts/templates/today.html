@@ -829,9 +829,14 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     dialog.querySelector('p').textContent = label(row.day, { month: 'long', day: 'numeric', year: 'numeric' });
     var input = dialog.querySelector('input');
     var previous = wakeFromNotes(row.notes);
-    input.value = previous ? previous.value : new Intl.DateTimeFormat('en-GB', {
-      timeZone: BOOT.tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-    }).format(new Date());
+    if (previous) {
+      input.value = previous.value;
+    } else {
+      var currentTime = new Intl.DateTimeFormat('en-GB', {
+        timeZone: BOOT.tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+      }).format(new Date());
+      input.value = currentTime < '12:00' ? currentTime : '08:00';
+    }
     var cancel = dialog.querySelector('[type=button]');
     var save = dialog.querySelector('[type=submit]');
     cancel.addEventListener('click', function () { dialog.close(); });
