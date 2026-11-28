@@ -672,7 +672,7 @@ body[data-embedded=true] .pool-feedback { position: static; max-width: none; }
   var PENDING = null;                 // a star being named, not yet saved
   function isOpen(t) { return t && !t.resolved_at; }
   function canAddPrerequisite(before, after) {
-    return isOpen(before) && !before.pending && before.id !== after.id && !EDGES.some(function (edge) {
+    return isOpen(before) && !before.pending && isOpen(after) && !after.pending && before.id !== after.id && !EDGES.some(function (edge) {
       return edge.before_id === before.id && edge.after_id === after.id;
     });
   }
@@ -992,7 +992,7 @@ body[data-embedded=true] .pool-feedback { position: static; max-width: none; }
       el.addEventListener('keydown', function (e) {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          if (linkSource === null) openPanel(t); else selectMapPrerequisite(t);
+          if (linkSource === null) openPanel(t); else selectMapDependent(t);
         }
       });
       mapField.appendChild(el);
@@ -1268,7 +1268,7 @@ body[data-embedded=true] .pool-feedback { position: static; max-width: none; }
       trigger.classList.add('link-source');
       trigger.focus({ preventScroll: true });
       linkHint.hidden = false;
-      linkHint.textContent = 'Click the star that must finish first · Esc to cancel';
+      linkHint.textContent = 'Click a star that depends on this one · Esc to cancel';
       return;
     }
     if (PANEL_ID !== task.id) openPanel(task);
@@ -1288,9 +1288,9 @@ body[data-embedded=true] .pool-feedback { position: static; max-width: none; }
     return true;
   }
 
-  function selectMapPrerequisite(before) {
-    var after = byId[linkSource];
-    if (!isOpen(after)) { cancelMapLink(); return; }
+  function selectMapDependent(after) {
+    var before = byId[linkSource];
+    if (!isOpen(before)) { cancelMapLink(); return; }
     if (!canAddPrerequisite(before, after)) {
       linkHint.textContent = 'Choose a different open star · Esc to cancel';
       return;
@@ -1303,24 +1303,25 @@ body[data-embedded=true] .pool-feedback { position: static; max-width: none; }
 
   mapField.addEventListener('pointermove', function (e) {
     if (linkSource === null) return;
-    var after = byId[linkSource], center = screenPoint(after);
+    var before = byId[linkSource], start = screenPoint(before);
     var target = e.target.closest('.star[data-id]');
-    var before = target && byId[target.dataset.id];
+    var after = target && byId[target.dataset.id];
     var bounds = mapField.getBoundingClientRect();
     var snapped = canAddPrerequisite(before, after);
-    var point = snapped ? screenPoint(before) : { x: e.clientX - bounds.left, y: e.clientY - bounds.top };
-    var dx = center.x - point.x, dy = center.y - point.y, distance = Math.hypot(dx, dy);
-    var startPad = snapped ? 13 : 0, endPad = blackHoleAge(after, Date.now()) ? 22 : 13;
+    var end = snapped ? screenPoint(after) : { x: e.clientX - bounds.left, y: e.clientY - bounds.top };
+    var dx = end.x - start.x, dy = end.y - start.y, distance = Math.hypot(dx, dy);
+    var now = Date.now(), startPad = blackHoleAge(before, now) ? 22 : 13;
+    var endPad = snapped ? (blackHoleAge(after, now) ? 22 : 13) : 0;
     if (distance <= startPad + endPad) { linkGuide.removeAttribute('d'); return; }
-    linkGuide.setAttribute('d', 'M' + (point.x + dx * startPad / distance) + ' ' + (point.y + dy * startPad / distance) +
-      ' L' + (center.x - dx * endPad / distance) + ' ' + (center.y - dy * endPad / distance));
+    linkGuide.setAttribute('d', 'M' + (start.x + dx * startPad / distance) + ' ' + (start.y + dy * startPad / distance) +
+      ' L' + (end.x - dx * endPad / distance) + ' ' + (end.y - dy * endPad / distance));
   });
 
   mapField.addEventListener('click', function (e) {
     if (e.button !== 0 || isMacContextClick(e)) return;
     var target = e.target.closest('.star');
     if (target) {
-      if (linkSource !== null) selectMapPrerequisite(byId[target.dataset.id]);
+      if (linkSource !== null) selectMapDependent(byId[target.dataset.id]);
       return;
     }
     cancelMapLink();

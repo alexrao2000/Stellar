@@ -234,11 +234,17 @@ async function check(engine) {
     const secondStar = page.locator('.star[data-id="2"] .hit');
     const linking = page.locator('#pool-map[data-linking]');
     const guide = page.locator('#pool-link-guide');
+    const pointsTowardDependent = path => path.evaluate(line => {
+      const [source, target] = ['1', '2'].map(id => document.querySelector(`.star[data-id="${id}"]`).style);
+      const distance = (point, center) => Math.hypot(point.x - parseFloat(center.left), point.y - parseFloat(center.top));
+      const start = line.getPointAtLength(0), end = line.getPointAtLength(line.getTotalLength());
+      return distance(start, source) < distance(start, target) && distance(end, target) < distance(end, source);
+    });
     await star.locator('.hit').click({ button: 'right' });
     await linking.waitFor();
     await secondStar.hover();
-    assert.match(await guide.getAttribute('d'), /^M.+ L/);
-    assert.deepEqual(state.edges, [], 'Only selecting a prerequisite saves the dependency');
+    assert(await pointsTowardDependent(guide), 'The preview arrow points from the right-clicked star to the hovered star');
+    assert.deepEqual(state.edges, [], 'Only selecting a dependent saves the link');
     await page.keyboard.press('Escape');
     assert.equal(await linking.count(), 0, 'Escape cancels linking');
     assert.equal(await guide.getAttribute('d'), null);
@@ -256,11 +262,13 @@ async function check(engine) {
     await star.locator('.hit').click();
     assert.match(await page.locator('#pool-link-hint').textContent(), /different open star/);
     await secondStar.click();
-    await star.locator('.waiting').waitFor();
-    assert.deepEqual(state.edges, [{ before_id: 2, after_id: 1 }]);
+    await page.locator('.star[data-id="2"] .waiting').waitFor();
+    assert.deepEqual(state.edges, [{ before_id: 1, after_id: 2 }]);
     assert.equal(await linking.count(), 0);
-    assert.equal(writes, positionWrites, 'Selecting a prerequisite does not move either star');
-    assert.equal(await page.locator('#lines > path').getAttribute('marker-end'), 'url(#pool-edge-arrow)');
+    assert.equal(writes, positionWrites, 'Selecting a dependent does not move either star');
+    const edge = page.locator('#lines > path');
+    assert.equal(await edge.getAttribute('marker-end'), 'url(#pool-edge-arrow)');
+    assert(await pointsTowardDependent(edge), 'The saved arrow matches the preview');
     await page.mouse.click(blank.x, blank.y);
     assert.equal(await page.locator('.star.ghost').count(), 0, 'A left click on idle sky does not start a draft');
     await page.mouse.click(blank.x, blank.y, { button: 'right' });
@@ -336,7 +344,7 @@ async function check(engine) {
     await rename.fill('Renamed on my phone');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByRole('button', { name: 'Renamed on my phone', exact: true }).waitFor();
-    await page.getByRole('button', { name: /Renamed on my phone.*(Main sequence|Protostar)/ }).waitFor();
+    await page.getByRole('button', { name: /Renamed on my phone.*Waiting on 1 task/ }).waitFor();
     assert.deepEqual(errors, []);
     console.log(engine + ': continuous vortex rotation, drag persistence, map linking, star creation and cancellation passed');
   } finally { await browser.close(); }
