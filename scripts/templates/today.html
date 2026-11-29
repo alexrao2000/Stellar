@@ -44,7 +44,8 @@ body.view-custom .daynav2 { display: none; }
 #board { margin-top: 4px; }
 .summary { font-size: .8rem; color: var(--ink-muted); margin: 0 0 10px; font-family: ui-monospace, Menlo, monospace; }
 .cols { display: grid; grid-template-columns: repeat(var(--day-count), minmax(160px, 1fr)); gap: 10px; overflow-x: auto; padding-bottom: 6px; align-items: start; }
-.month { display: grid; grid-template-columns: repeat(7, minmax(150px, 1fr)); gap: 8px; overflow-x: auto; align-items: start; }
+.view-month #board { container-type: inline-size; }
+.month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; overflow-x: auto; align-items: start; }
 .month .wd { font-size: .68rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-muted); padding: 0 4px; }
 .col {
   background: var(--surface); border: 1px solid var(--rule); border-radius: 10px;
@@ -94,6 +95,19 @@ body.view-custom .daynav2 { display: none; }
 .mini.field input { flex: 1 0 100%; width: auto; padding: 4px 6px; font-size: .8rem; }
 .mini.field .lbl { flex: 0 0 auto; font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; }
 .month .mini { padding: 5px 6px; font-size: .74rem; }
+.month .col-head:focus-visible { outline-offset: -2px; }
+@container (width < 1098px) {
+  .month-hint { display: block; font-size: .81rem; color: var(--ink-muted); }
+  .month .wd { padding: 0; text-align: center; font-size: 10px; overflow-wrap: anywhere; }
+  .month .col { display: flex; align-self: stretch; }
+  .month .col-head {
+    display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; align-content: center;
+    gap: 3px; min-height: 48px; padding: 6px 2px; border-bottom: 0;
+  }
+  .month :is(.col-body, .dw, .report-count-detail) { display: none; }
+  .month .col-head .dn { font-size: 15px; }
+  .month .col-head .cnt { margin: 0; max-width: 100%; font-size: 10px; overflow-wrap: anywhere; }
+}
 .empty-day { font-size: .76rem; color: var(--ink-muted); padding: 6px 4px; font-style: italic; }
 
 

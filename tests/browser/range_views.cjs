@@ -219,6 +219,34 @@ async function check(engine) {
       const gap = await page.evaluate(() => document.getElementById('board').getBoundingClientRect().bottom - document.querySelector('.month').getBoundingClientRect().bottom);
       assert(gap < 5, 'Months with four, five, or six weeks fill the available panel');
     }
+    await page.goto(base + '/?view=month&day=2026-11-04');
+    const month = page.locator('#board > .month');
+    await month.waitFor();
+    for (const width of [320, 390, 760, 761, 900, 1100, 1250, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.waitForTimeout(80);
+      const layout = await month.evaluate(grid => {
+        const days = Array.from(grid.querySelectorAll('.col-head'), day => day.getBoundingClientRect());
+        const week = Array.from(grid.querySelectorAll('.wd'), day => day.getBoundingClientRect().width);
+        const bounds = grid.getBoundingClientRect();
+        return { days: days.length, week, fits: days.every(day => day.left >= bounds.left && day.right <= bounds.right + 1),
+          scroll: grid.scrollWidth - grid.clientWidth };
+      });
+      assert.equal(layout.days, 30);
+      assert.equal(layout.week.length, 7);
+      assert(Math.max(...layout.week) - Math.min(...layout.week) <= 1, `${width}px: equal month columns`);
+      assert(layout.fits && layout.scroll === 0, `${width}px: all dates fit with no sideways scroll`);
+      assert.equal(await month.locator('.col-body:visible').count(), 0, 'Compact months show date summaries');
+    }
+    const poolToggle = page.locator('#pool-toggle');
+    assert.equal(await poolToggle.getAttribute('aria-pressed'), 'true');
+    await poolToggle.click();
+    await month.locator('.col-body:visible').first().waitFor();
+    assert.equal(await month.evaluate(grid => grid.scrollWidth - grid.clientWidth), 0, 'The wide month fits its expanded task cards');
+    await poolToggle.click();
+    await month.getByRole('button', { name: /^Open 2026-11-08/ }).click();
+    await page.locator('#day-card').waitFor();
+    assert.equal(await page.locator('#pick').inputValue(), '2026-11-08', 'The Sunday column opens Day view');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.locator('[data-view=day]').click(); await page.waitForTimeout(30);
     assert.equal(await page.locator('.dated-tasks').evaluate(panel => panel.getAnimations().filter(animation => animation.playState === 'running').length), 0);

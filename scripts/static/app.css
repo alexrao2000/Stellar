@@ -175,12 +175,8 @@ main > .install-button { background: transparent; color: var(--ink); border: 1px
   html body .cols { scroll-snap-type: x proximity; }
   html body .cols { grid-template-columns: repeat(var(--day-count), minmax(min(280px, calc(100vw - 48px)), 1fr)); }
   html body .col { scroll-snap-align: start; }
-  html body .month { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; overflow: visible; }
-  html body .month .col-head { flex-direction: column; align-items: center; gap: 3px; padding: 8px 2px; }
-  html body .month .col-head .dw, html body .month .col-body { display: none; }
-  html body .month .col-head .cnt { margin-left: 0; font-size: 10px; }
-  html body .month .wd { padding: 0; text-align: center; font-size: 10px; letter-spacing: 0; }
-  html body .month-hint { display: block; font-size: 13px; color: var(--ink-muted); }
+  html body .month { gap: 4px; overflow: visible; }
+  html body .month .wd { letter-spacing: 0; }
   html body .mini { min-height: 44px; }
   html body .bar > input[type=search] { flex-basis: 100%; min-width: 0; }
   html body .pager { flex-wrap: wrap; width: 100%; }

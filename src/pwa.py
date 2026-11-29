@@ -82,9 +82,9 @@ HEAD = """<meta charset="utf-8">
 <script src="/app-assets/sync.js?v=3"></script>
 <script src="/app-assets/reports.js?v=10"></script>
 <link rel="stylesheet" href="/app-assets/reports.css?v=13">
-<link rel="stylesheet" href="/app-assets/app.css?v=7">
+<link rel="stylesheet" href="/app-assets/app.css?v=8">
 <link rel="stylesheet" href="/app-assets/stellar.css?v=4">
-<link rel="stylesheet" href="/app-assets/workspace.css?v=8">
+<link rel="stylesheet" href="/app-assets/workspace.css?v=9">
 <link rel="stylesheet" href="/app-assets/navigation.css?v=8">
 <link rel="stylesheet" href="/app-assets/space-theme.css?v=2">
 <script src="/app-assets/workspace.js?v=15" defer></script>
