@@ -227,9 +227,20 @@ async function check(engine) {
     assert.equal(await page.locator('.range-table tbody td:not(.range-reorder) button:not(:disabled)').count(), 0, 'Dates before the write floor remain locked');
     for (const colorScheme of ['dark', 'light']) {
       await page.emulateMedia({ colorScheme });
-      for (const width of [320, 760, 820, 1100, 1280, 1920]) {
+      for (const width of [320, 390, 760, 761, 820, 1100, 1250, 1280, 1920]) {
         await page.setViewportSize({ width, height: 900 }); await page.waitForTimeout(80);
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${colorScheme} ${width}: no horizontal page clipping`);
+        const week = page.locator(width <= 760 ? '.range-dates' : '.range-scroll');
+        const { scrollLeft, dayWidths } = await week.evaluate(grid => {
+          grid.scrollLeft = grid.scrollWidth;
+          return {
+            scrollLeft: grid.scrollLeft,
+            dayWidths: Array.from(grid.querySelectorAll('.range-date'), day => day.getBoundingClientRect().width),
+          };
+        });
+        assert.equal(dayWidths.length, 7);
+        assert(Math.max(...dayWidths) - Math.min(...dayWidths) <= 1, `${width}px: week columns have equal widths`);
+        assert.equal(scrollLeft, 0, `${width}px: all seven days are visible without scrolling`);
       }
     }
     await page.setViewportSize({ width: 1440, height: 900 });

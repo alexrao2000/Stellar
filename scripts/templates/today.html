@@ -1699,7 +1699,7 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
   function loadRangeAssets() {
     if (window.stellarRenderRange && rangeStylesReady) return Promise.resolve();
     return Promise.all([
-      ['link', 'href', '/app-assets/ranges.css?v=9'],
+      ['link', 'href', '/app-assets/ranges.css?v=10'],
       ['script', 'src', '/app-assets/ranges.js?v=9']
     ].map(function ([tag, attribute, url]) {
       if (rangeAssets.has(url)) return rangeAssets.get(url);

@@ -41,7 +41,8 @@
     const taskColumns = view === 'day' && maximum >= 520 ? 2 : 1;
     let width = view === 'day' ? Math.min(maximum, taskColumns === 2 ? 680 : 460) : minimum;
     if (view === '3days') width = Math.min(maximum, 480);
-    if (view === 'week' || view === 'custom') width = Math.min(maximum, 560);
+    if (view === 'week') width = Math.min(maximum, 576);
+    if (view === 'custom') width = Math.min(maximum, 560);
     width = Math.max(minimum, width);
     const nextGeometry = [fits, nextOpen, width, taskColumns].join(':');
     if (geometry === nextGeometry) return;

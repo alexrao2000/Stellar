@@ -169,5 +169,5 @@ def test_range_assets_load_only_for_the_selected_layout(client, monkeypatch):
         html = client.get("/?view=" + view).text
         selected = view in {"3days", "week", "custom"}
         assert ('<link rel="preload" as="script" href="/app-assets/ranges.js?v=9">' in html) == selected
-        assert ('<link rel="preload" as="style" href="/app-assets/ranges.css?v=9">' in html) == selected
+        assert ('<link rel="preload" as="style" href="/app-assets/ranges.css?v=10">' in html) == selected
         assert "__RANGE_ASSETS__" not in html

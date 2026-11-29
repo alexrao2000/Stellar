@@ -1,14 +1,22 @@
 /* Compact date comparisons share the existing panel height. Sticky task names
-   and right-side handles stay visible while dates scroll. On phones 3 Days
-   fits all dates on screen, while Week and Custom use a full-width day list.
+   and right-side handles stay visible while dates scroll. Week reserves room
+   for all seven dates. On phones 3 Days compares all dates, while Week and
+   Custom use a full-width day list.
    These selectors apply only to 3 Days, Week, and Custom. Phone measurement
    inputs get a full row below their labels, with wider inline controls on
    larger screens, so native time controls and completion badges both fit. */
 html body .range-board { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 html body .range-scroll { overflow: auto; min-width: 0; min-height: 0; max-height: 65dvh; overscroll-behavior: contain; scrollbar-width: thin; border: 1px solid var(--rule); border-radius: 13px; background: var(--surface); }
-.range-table { --range-grip-width: 44px; width: 100%; min-width: calc(164px + var(--range-days) * 46px + var(--range-grip-width)); table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 12px; }
-.range-table col:first-child { width: 164px; }
+.range-table {
+  --range-name-width: 164px; --range-grip-width: 44px;
+  --range-date-width: calc(var(--range-days) * 46px);
+  width: 100%; min-width: calc(var(--range-name-width) + var(--range-date-width) + var(--range-grip-width));
+  table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 12px;
+}
+.range-table col:first-child { width: var(--range-name-width); }
 .range-table col:last-child { width: var(--range-grip-width); }
+.view-week .range-scroll { container-type: inline-size; }
+.view-week .range-table { --range-name-width: clamp(128px, calc(100cqi - var(--range-date-width) - var(--range-grip-width)), 164px); }
 .range-table th, .range-table td { padding: 0; border: 0; border-bottom: 1px solid var(--rule); text-align: center; }
 .range-table thead th { position: sticky; top: 0; z-index: 3; padding: 4px 2px; background: var(--surface); }
 .range-table .range-task-heading, .range-table .range-task-name { position: sticky; left: 0; background: var(--surface); text-align: left; padding: 10px 12px; border-right: 1px solid var(--rule); }
@@ -82,6 +90,9 @@ html body.view-custom .custom input { width: 100%; padding: 8px; font-size: 12px
   .range-dates { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px; margin: 0 -2px; scroll-snap-type: x proximity; }
   .range-dates::-webkit-scrollbar { display: none; }
   .range-dates .range-date { flex: 1 0 44px; max-width: 104px; min-height: 78px; border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); scroll-snap-align: center; }
+  .view-week .range-dates { display: grid; grid-template-columns: repeat(7, minmax(32px, 1fr)); gap: 4px; }
+  .view-week .range-dates .range-date { max-width: none; }
+  .view-week .range-dates .range-date > span { max-width: 100%; overflow-wrap: anywhere; }
   .range-dates .range-date[aria-pressed=true] { background: var(--ink); color: var(--surface); border-color: var(--ink); opacity: 1; }
   .range-dates .range-date[aria-pressed=true] :is(.range-weekday,.range-count) { color: inherit; opacity: .7; }
   .range-dates .range-date.is-today:not([aria-pressed=true]) { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
