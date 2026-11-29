@@ -116,22 +116,6 @@ create unique index if not exists recurring_tasks_series_start
 
 alter table public.recurring_tasks enable row level security;
 
--- The eight dailies, seeded from what task_history shows running every day of
--- July 2026. Alphabetical, matching how the calendar orders them.
-insert into public.recurring_tasks (list_title, title, sort_order, starts_on)
-select v.list_title, v.title, v.sort_order, v.starts_on::date from (values
-    ('Daily', 'Brush Teeth',         1, '2026-08-01'),
-    ('Daily', 'Brush Teeth (Twice)', 2, '2026-08-01'),
-    ('Daily', 'Floss',               3, '2026-08-01'),
-    ('Daily', 'Moisturize',          4, '2026-08-01'),
-    ('Daily', 'Run',                 5, '2026-08-01'),
-    ('Daily', 'Supplements',         6, '2026-08-01'),
-    ('Daily', 'Wake Up',             7, '2026-08-01'),
-    ('Daily', 'Weigh yourself',      8, '2026-08-01')
-) as v(list_title, title, sort_order, starts_on)
--- Seed only into an empty table: titles are no longer unique on their own.
-where not exists (select 1 from public.recurring_tasks);
-
 -- Lock down PostgREST for anon/authenticated. The sync and keepalive jobs use
 -- the service_role key, which bypasses RLS.
 alter table public.task_completions enable row level security;

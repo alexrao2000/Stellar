@@ -613,6 +613,38 @@ def test_added_task_goes_last_and_starts_today(db):
         server.api_add_task(server.NewTask(title="run"))
 
 
+def test_wake_up_starter_is_opt_in_and_records_a_time(db):
+    from fastapi import Response
+
+    fake = db([])
+    today = server._today()
+    assert server.api_day(today, Response()) == []
+    assert server.api_ensure_day(today)["created"] == []
+    with pytest.raises(HTTPException) as invalid:
+        server.api_add_starter_task("unknown")
+    assert invalid.value.status_code == 404
+    with pytest.raises(HTTPException):
+        server.api_add_task(server.NewTask(title="wake up"))
+
+    added = server.api_add_starter_task("wake-up")
+    assert added["measurement"] and added["starts_on"] == today
+    assert added["deadline_minutes"] is None
+    assert server.api_add_starter_task("wake-up")["id"] == added["id"]
+    assert len(fake.tables["recurring_tasks"]) == 1
+    [task] = server.api_day(today, Response())
+    assert task["title"] == "Wake Up" and task["virtual"]
+    assert server.api_set_wake(today, "07:45")["notes"] == "Wake-up Time: 7:45 am"
+
+
+def test_starter_reuses_existing_tasks_and_respects_the_bin(db):
+    fake = db([_task(1, "take a walk"), _task(2, "Read", deleted_at="2026-10-13")])
+    assert server.api_add_starter_task("walk")["id"] == 1
+    with pytest.raises(HTTPException) as binned:
+        server.api_add_starter_task("read")
+    assert binned.value.status_code == 409
+    assert len(fake.tables["recurring_tasks"]) == 2
+
+
 def test_stop_ends_the_task_and_removes_blank_rows_after(db):
     rows = [{"id": 1, "day": "2026-10-13", "list_title": "Daily", "title": "Run", "is_completed": True},
             {"id": 2, "day": "2026-10-14", "list_title": "Daily", "title": "Run", "is_completed": False}]

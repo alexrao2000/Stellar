@@ -72,6 +72,9 @@ each day’s tasks, and the app refreshes records across devices. It remembers v
 selections and retains loaded tabs. Space can show cached task records while it
 refreshes them from the server.
 
+Use **Settings → Tasks** to create a custom task or choose from **Starter tasks**.
+Add **Wake Up** to record a time in Space and track it in Metrics.
+
 Configure task duration, time windows, weather limits, and calendar icons under
 **Settings → Tasks → Plan**. Calendar connections support Google Calendar,
 Outlook, and read-only HTTPS iCalendar subscriptions. Account connections require

@@ -66,6 +66,18 @@ input[type=time], input[type=date] { font-family: ui-monospace, Menlo, monospace
 .bar .hint { color: var(--ink-muted); font-size: .76rem; flex-basis: 100%; }
 .add { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 12px 14px; }
 .add input[type=text] { flex: 1 1 220px; }
+#starter-tasks { border-top: 1px solid var(--rule); }
+#starter-tasks summary { padding: 12px 16px; min-height: 44px; font-size: .88rem; }
+#starter-tasks summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+.starter-options { list-style: none; margin: 0; padding: 0 16px 8px; }
+.starter-options li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--rule);
+}
+.starter-options strong { font-size: .9rem; }
+.starter-options p { margin: 4px 0 0; color: var(--ink-muted); font-size: .8rem; line-height: 1.4; }
+body[data-space-theme=true] > .wrap #starter-options .btn { min-height: 44px; min-width: 64px; }
+.starter-options .btn:disabled { color: var(--ink-muted); opacity: 1; }
 .empty { padding: 12px 14px; color: var(--ink-muted); font-size: .84rem; }
 .why { font-size: .74rem; color: var(--ink-muted); flex-basis: 100%; }
 .notice {
@@ -121,6 +133,10 @@ html body .task-rename-dialog { max-width: 440px; }
         </details>
       </div>
       <div id="status" role="status"></div>
+      <details class="settings-options" id="starter-tasks">
+        <summary>Starter tasks</summary>
+        <ul class="starter-options" id="starter-options"></ul>
+      </details>
     </section>
     <div class="settings-other">
       <details class="card settings-disclosure">
@@ -462,9 +478,46 @@ html body .task-rename-dialog { max-width: 440px; }
     list.forEach(function (t) { host.appendChild(make(t)); });
   }
   var baseline = new WeakMap(), settingsSnapshot = JSON.stringify(BOOT.tasks), settingsBusy = false;
+  var starters = document.getElementById('starter-tasks');
+  var starterOptions = document.getElementById('starter-options');
+  var customAdd = document.getElementById('new-add');
+  var creatingTask = false;
+  starterOptions.innerHTML = Object.keys(BOOT.starters).map(function (key) {
+    var item = BOOT.starters[key];
+    return '<li><div><strong>' + esc(item.title) + '</strong><p>' + esc(item.description) +
+      '</p></div><button type="button" class="btn" data-starter="' + esc(key) + '">Add</button></li>';
+  }).join('');
+  var starterButtons = Array.from(starterOptions.querySelectorAll('button'));
+
+  function updateAddButtons() {
+    customAdd.disabled = creatingTask || !BOOT.migrated;
+    starterButtons.forEach(function (button) {
+      var title = BOOT.starters[button.dataset.starter].title;
+      var matches = function (task) { return task.title.toLowerCase() === title.toLowerCase(); };
+      var label = live.some(matches) ? 'Added' : stopped.some(matches) ? 'Stopped' : binned.some(matches) ? 'In bin' : 'Add';
+      button.textContent = label;
+      button.setAttribute('aria-label', label === 'Add' ? 'Add ' + title : title + ' · ' + label);
+      button.disabled = creatingTask || label !== 'Add' || !BOOT.migrated;
+    });
+  }
+
+  function createTask(url, data) {
+    if (creatingTask) return;
+    creatingTask = true;
+    say('');
+    updateAddButtons();
+    act(null, api('POST', url, data), function (task) { return task.title + ' added'; }).catch(function () {
+      creatingTask = false;
+      updateAddButtons();
+    });
+  }
+  starterButtons.forEach(function (button) {
+    button.addEventListener('click', function () { createTask('/api/starter_tasks/' + button.dataset.starter); });
+  });
+
   function controlValue(el) { return el.type === 'checkbox' ? el.checked : el.value; }
   function settingsEditing() {
-    return renameDialog.open || !!document.querySelector('.row.busy, .row .last') ||
+    return creatingTask || renameDialog.open || !!document.querySelector('.row.busy, .row .last') ||
       Array.from(document.querySelectorAll('#live input, #live textarea')).some(function (el) { return baseline.get(el) !== controlValue(el); });
   }
   function renderSettings(tasks) {
@@ -473,14 +526,21 @@ html body .task-rename-dialog { max-width: 440px; }
     live = tasks.filter(function (t) { return !t.binned && !t.stopped; });
     stopped = tasks.filter(function (t) { return !t.binned && t.stopped; });
     binned = tasks.filter(function (t) { return t.binned; });
-    fill('live', live, liveRow, 'No tasks yet.');
+    document.getElementById('live').hidden = !live.length;
+    if (live.length) fill('live', live, liveRow, '');
     document.querySelectorAll('#live details').forEach(function (item) { item.open = expanded.has(item.dataset.taskId); });
     document.getElementById('stopped-card').hidden = !stopped.length;
     document.getElementById('bin-card').hidden = !binned.length;
     fill('stopped', stopped, stoppedRow, ''); fill('bin', binned, binRow, '');
     document.querySelectorAll('#live input, #live textarea').forEach(function (el) { baseline.set(el, controlValue(el)); });
+    updateAddButtons();
   }
   renderSettings(BOOT.tasks);
+  try { starters.open = !live.length || sessionStorage.getItem('stellar:starter-tasks-open') === 'true'; }
+  catch (e) { starters.open = !live.length; }
+  starters.addEventListener('toggle', function () {
+    try { sessionStorage.setItem('stellar:starter-tasks-open', String(starters.open)); } catch (e) {}
+  });
   window.StellarSync?.subscribe(['definitions'], async function () {
     if (settingsBusy || settingsEditing()) return false;
     settingsBusy = true;
@@ -500,16 +560,16 @@ html body .task-rename-dialog { max-width: 440px; }
     } catch { return false; } finally { settingsBusy = false; }
   });
 
-  document.getElementById('new-add').addEventListener('click', function () {
+  customAdd.addEventListener('click', function () {
     var title = document.getElementById('new-title').value.trim();
     if (!title) { say('Give the task a name first.', true); return; }
-    act(null, api('POST', '/api/series', {
+    createTask('/api/series', {
       title: title,
       optional: document.getElementById('new-optional').checked,
       deadline_minutes: join(document.getElementById('new-time').value,
                              document.getElementById('new-next').checked),
       starts_on: document.getElementById('new-start').value || BOOT.today
-    }), function (j) { return j.title + ' added'; }).catch(function () {});
+    });
   });
   document.getElementById('new-title').addEventListener('keydown', function (e) {
     if (e.key === 'Enter') document.getElementById('new-add').click();

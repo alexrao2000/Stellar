@@ -130,6 +130,10 @@ h1 { font-size: 1.7rem; font-weight: 700; letter-spacing: -.02em; margin: 0; }
   border-bottom: 1px solid var(--rule); background: var(--surface-2);
 }
 .body { padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+#day-empty { padding: 12px 14px 16px; }
+#day-empty p { margin: 0 0 12px; color: var(--ink-muted); font-size: .88rem; }
+#day-empty .step { display: inline-flex; align-items: center; text-decoration: none; }
+#day-empty:not([hidden]) + #tasks { padding: 0; }
 
 /* Tap targets sized for a thumb, not a cursor. */
 .task {
@@ -385,8 +389,12 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     <div id="day-loading" hidden>
       <div class="stellar-loading" role="status"><span class="stellar-spinner" aria-hidden="true"></span><span>Loading tasks…</span></div>
     </div>
+    <div id="day-empty" hidden>
+      <p>No tasks scheduled.</p>
+      <a class="step wide" href="/tasks">Set up tasks</a>
+    </div>
     <div class="body" id="tasks">
-      <div class="item" id="item-weight">
+      <div class="item" id="item-weight" hidden>
         <div class="field" id="field-weight">
           <span class="box" aria-hidden="true"></span>
           <label for="weight" class="weight-label">Weight
@@ -404,7 +412,7 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
           <span id="weight-inline-warning" class="inline-warning" role="status" hidden></span>
         </div>
       </div>
-      <div class="item" id="item-wake">
+      <div class="item" id="item-wake" hidden>
         <div class="field" id="field-wake">
           <span class="box" aria-hidden="true"></span>
           <label for="wake">Wake up <span class="measurement-complete" data-measurement-complete hidden>✦ Done</span></label>
@@ -601,12 +609,11 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
         if (epochAtStart !== writeEpoch || editingRecords()) throw new Error('Record changed during read');
         if (version < (appliedVersion[day] || 0)) return CACHE[day];
         cacheRange([day], { [day]: rows }, version);
-        /* The server's order, learned from a live read of a current day that
-           has both measurements -- an old day lists tasks that no longer run,
-           and a not-yet-filled day lists none. Skipped if a reorder happened
+        /* The server's order, learned from a live read of today. An old day
+           can list tasks that no longer run. Skipped if a reorder happened
            here since the request left, or one is still being saved. */
         var titles = rows.map(function (r) { return r.title; });
-        if (writable(day) && titles.includes(WEIGH) && titles.includes(WAKE)) {
+        if (day === todayNow() && titles.length) {
           learnOrder(titles, version, orderAtStart);
         }
         return CACHE[day];
@@ -645,7 +652,7 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     var tasks = document.getElementById('tasks');
     loading.hidden = !!known;
     tasks.hidden = !known;
-    render(known || []);
+    render(known || [], !known);
 
     /* Confirm against the server behind the paint. Not announced: the check
        is for the page's benefit, and a label flashing on every day change is
@@ -930,7 +937,7 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     }, id === 'wake' ? function () { openDayWake(button); } : undefined);
   });
 
-  function render(rows) {
+  function render(rows, loading) {
     activeReorder?.();
     var drafts = {}; ['weight', 'wake'].forEach(function (id) { var el = document.getElementById(id); drafts[id] = document.activeElement === el && el.value !== (saved[id] || ''); });
     document.body.classList.add('painting');
@@ -938,12 +945,15 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
       requestAnimationFrame(function () { document.body.classList.remove('painting'); });
     });
     var host = document.getElementById('tasks');
+    var empty = document.getElementById('day-empty');
+    empty.hidden = loading || rows.length > 0;
+    empty.querySelector('a').hidden = DAY !== todayNow();
     /* Drop the last day's task entries. The two measurement entries are
        permanent nodes and stay put: removing one would blur a field being
        typed in, and blur saves. */
     Array.prototype.slice.call(host.querySelectorAll('.item.task-item'))
       .forEach(function (n) { n.remove(); });
-    var entries = [], seen = {};
+    var entries = [];
     /* Reset before each day. The prefill below only writes when the day has a
        value, so on a day without one the previous day's reading would sit in
        the box -- and `saved` would suppress the save that corrects it.
@@ -954,7 +964,8 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
        app eating your input. */
     ['weight', 'wake'].forEach(function (id) {
       setTile(id, '');
-      document.getElementById('item-' + id)._row = null;
+      var item = document.getElementById('item-' + id);
+      item._row = null;
       var el = document.getElementById(id);
       if (drafts[id]) return;
       el.value = '';
@@ -968,7 +979,6 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
       if (r.title === WEIGH) {
         document.getElementById('item-weight')._row = r;
         entries.push({ title: r.title, node: document.getElementById('item-weight'), seq: entries.length });
-        seen.weight = true;
         setTile('weight', r.is_completed ? 'done' : 'todo');
         if (r.weight_lbs !== null && r.weight_lbs !== undefined) {
           var wEl = document.getElementById('weight');
@@ -982,7 +992,6 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
       if (r.title === WAKE) {
         document.getElementById('item-wake')._row = r;
         entries.push({ title: r.title, node: document.getElementById('item-wake'), seq: entries.length });
-        seen.wake = true;
         setTile('wake', r.is_completed ? 'done' : 'todo');
         var w = wakeFromNotes(r.notes);
         var kEl = document.getElementById('wake');
@@ -1066,13 +1075,10 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
       entries.push({ title: r.title, node: item, seq: entries.length });
     });
 
-    /* A day without a measurement task -- before it was tracked -- still
-       shows the field, neutral, where the order puts it. */
-    if (!seen.weight) entries.push({ title: WEIGH, node: document.getElementById('item-weight'), seq: -2 });
-    if (!seen.wake) entries.push({ title: WAKE, node: document.getElementById('item-wake'), seq: -1 });
-
     entries = orderedRows(entries, function (entry) { return entry.title; });
-    arrange(host, entries.map(function (e) { return e.node; }));
+    var measurements = ['item-weight', 'item-wake'].map(function (id) { return document.getElementById(id); });
+    measurements.forEach(function (item) { item.hidden = !item._row; });
+    arrange(host, entries.map(function (e) { return e.node; }).concat(measurements.filter(function (item) { return item.hidden; })));
     entries.forEach(function (e) { decorate(e.node); });
     showDayCompletion(rows);
   }
@@ -1249,8 +1255,12 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
       });
   }
 
+  function orderTitles(nodes) {
+    return Array.from(nodes).filter(function (node) { return !node.hidden; }).map(function (node) { return node.dataset.title; });
+  }
+
   function queueOrder(host, original, delay) {
-    var titles = Array.from(host.children, function (node) { return node.dataset.title; });
+    var titles = orderTitles(host.children);
     if (titles.every(function (title, index) { return title === original[index]; })) return;
     orderVersion++;
     setOrder(mergeOrder(mergeOrder(ORDER, original), titles));
@@ -1273,7 +1283,7 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
       event.preventDefault();
       var pointer = event.pointerId;
       var original = Array.from(host.children);
-      var titles = original.map(function (row) { return row.dataset.title; });
+      var titles = orderTitles(original);
       var originX = event.clientX, originY = event.clientY;
       var point, frame = 0, started = false;
       var scroll = host.closest('.range-scroll, .workspace-open #day-card, .workspace-open #board') || document.scrollingElement;
@@ -1359,8 +1369,8 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
       if (!item || item.parentElement !== host || activeReorder || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
       event.preventDefault();
       var sibling = event.key === 'ArrowUp' ? item.previousElementSibling : item.nextElementSibling;
-      if (!sibling) return;
-      var original = Array.from(host.children, function (row) { return row.dataset.title; });
+      if (!sibling || sibling.hidden) return;
+      var original = orderTitles(host.children);
       if (event.key === 'ArrowUp') host.insertBefore(item, sibling);
       else host.insertBefore(sibling, item);
       grip.focus({ preventScroll: true });

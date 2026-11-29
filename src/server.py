@@ -51,6 +51,7 @@ TEMPLATES = Path(__file__).resolve().parent.parent / "scripts" / "templates"
 CURRENT_WEIGHT_CLAUSE = re.compile(
     r"current\s*weight\s*:\s*[\d.]*\s*(?:lbs?)?", re.IGNORECASE
 )
+WAKE_TASK = "Wake Up"
 
 # A full read is ~1.8 MB over seven sequential round trips, about two seconds.
 # Writes are folded into the cache rather than dropping it, so it stays correct
@@ -746,7 +747,7 @@ def api_wake() -> list[dict]:
     flag that lets it match "Wake-up Time:" as actually written.
     """
     out = []
-    for r in _task_projection("day,notes", title="Wake Up"):
+    for r in _task_projection("day,notes", title=WAKE_TASK):
         if not r.get("notes"):
             continue
         parsed = parse_wake_up(r["notes"])
@@ -922,9 +923,6 @@ def api_ensure_day(day: str) -> dict:
     """
     _check_writable(day)
 
-    if not _recurring_defs():
-        raise HTTPException(500, "recurring_tasks is empty -- apply sql/schema.sql.")
-
     # Always inspect only this day. On a long-lived local process the full
     # history cache made this shortcut cheap, but on Vercel it forced each cold
     # instance to download thousands of rows just to answer whether today's
@@ -977,7 +975,7 @@ def api_ensure_range(start: str, end: str) -> dict:
 
 def _measurement_titles() -> set[str]:
     config = load_config()
-    return {config.weight_task_title, config.wake_up_task_title}
+    return {config.weight_task_title, config.wake_up_task_title, WAKE_TASK}
 
 
 def _definitions_order_key(d: dict, measurements: set[str]) -> tuple:
@@ -1602,6 +1600,46 @@ def api_add_task(body: NewTask) -> dict:
     title = _clean_title(body.title)
     if _title_taken(defs, title):
         raise HTTPException(409, f"a task is already called {title!r}")
+    return _insert_task(body, defs, title)
+
+
+STARTER_TASKS = {
+    "wake-up": {"title": WAKE_TASK, "description": "Log your wake-up time and see it in Metrics."},
+    "walk": {"title": "Take a Walk", "description": "Make time to get outside."},
+    "read": {"title": "Read", "description": "Make time for a few pages."},
+    "stretch": {"title": "Stretch", "description": "Take a short break to stretch."},
+}
+
+
+@app.post("/api/starter_tasks/{key}")
+def api_add_starter_task(key: str) -> dict:
+    """Add a starter as a daily task, reusing a matching live series on retry."""
+    starter = STARTER_TASKS.get(key)
+    if starter is None:
+        raise HTTPException(404, "Starter task not found")
+    title = starter["title"]
+    defs = _definitions(fresh=True)
+    _require_versioning(defs)
+    archived = None
+    today = _today()
+    for versions in _series(defs).values():
+        if not any(v.get("active") for v in versions):
+            continue
+        if _version_on(versions, today)["title"].casefold() != title.casefold():
+            continue
+        existing = _task_summary(versions)
+        if existing["binned"]:
+            archived = f"Restore {existing['title']} from the bin in Settings."
+        elif existing["ends_on"] and existing["ends_on"] < today:
+            archived = f"Resume {existing['title']} under archived tasks in Settings."
+        else:
+            return existing
+    if archived:
+        raise HTTPException(409, archived)
+    return _insert_task(NewTask(title=title), defs, title)
+
+
+def _insert_task(body: NewTask, defs: list[dict], title: str) -> dict:
     _check_deadline(body.deadline_minutes)
     starts = _check_writable(body.starts_on or _today())
 
@@ -1884,7 +1922,7 @@ def api_set_wake(day: str, time: str) -> dict:
 
     _check_not_future(day)
     client = _sb()
-    row = _materialize(day, "Wake Up")
+    row = _materialize(day, WAKE_TASK)
 
     res = client.table("task_history").update({
         "notes": f"Wake-up Time: {display}",
@@ -1979,7 +2017,8 @@ def _calendar_versions() -> dict:
 
 @app.get("/tasks", response_class=HTMLResponse)
 def page_tasks(tab_frame: bool = False) -> str:
-    return _render("tasks.html", {**_task_settings(), "tab_frame": tab_frame}, active="/tasks")
+    return _render("tasks.html", {**_task_settings(), "starters": STARTER_TASKS,
+                                 "tab_frame": tab_frame}, active="/tasks")
 
 
 @app.get("/api/task_settings")
