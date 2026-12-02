@@ -39,7 +39,12 @@ async function check(engine) {
         if (blockReads) await holdDay;
         data = records.get(day);
       } else if (url.pathname === '/api/range') {
-        data = { days: Object.fromEntries([...records].filter(([day]) => day >= url.searchParams.get('start') && day <= url.searchParams.get('end'))) };
+        const days = {};
+        for (const d = new Date(url.searchParams.get('start')); d.toISOString().slice(0, 10) <= url.searchParams.get('end'); d.setUTCDate(d.getUTCDate() + 1)) {
+          const key = d.toISOString().slice(0, 10);
+          days[key] = records.get(key) || [];
+        }
+        data = { days };
       }
       await route.fulfill({ json: data });
     });
@@ -107,6 +112,19 @@ async function check(engine) {
     assert.equal(documents.length, 1);
     assert(await page.evaluate(() => window.morningMarker));
     releaseRollover();
+
+    await page.locator('[data-view=week]').tap();
+    const week = page.locator('.range-dates');
+    await week.locator('[data-day="2026-11-13"]').tap();
+    assert.equal(new URL(page.url()).searchParams.get('focus'), firstDay);
+    await page.clock.setSystemTime(new Date('2026-11-15T15:36:00Z'));
+    await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+    await week.locator('[data-day="2026-11-15"][aria-pressed=true]').waitFor();
+    await page.clock.setSystemTime(new Date('2026-11-16T15:36:00Z'));
+    await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+    await week.locator('[data-day="2026-11-16"][aria-pressed=true]').waitFor();
+    assert.equal(await week.locator('.range-date').first().getAttribute('data-day'), '2026-11-16');
+    assert.equal(documents.length, 1, 'The week rolls forward without navigating');
     console.log(engine + ': cached launch, rollover without navigation, Wake draft, cancel and save passed');
   } finally { await browser.close(); }
 }

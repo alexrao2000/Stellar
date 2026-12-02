@@ -49,8 +49,7 @@
     const compareOnPhone = phone.matches && ctx.view === '3days';
     const showDayStrip = phone.matches && !compareOnPhone;
     const requested = new URLSearchParams(location.search).get('focus');
-    if (days.includes(requested)) focused = requested;
-    if (!days.includes(focused)) focused = days.includes(ctx.today) ? ctx.today : days.includes(ctx.day) ? ctx.day : days[0];
+    focused = days.includes(requested) ? requested : days.includes(ctx.today) ? ctx.today : days.includes(ctx.day) ? ctx.day : days[0];
     board.classList.add('range-board');
     const updateProgress = StellarReports.progress(board, () => days.filter(day => day <= ctx.today).flatMap(day => ctx.rows(day)));
     const dateLabel = day => ctx.label(day, { weekday: 'long', month: 'short', day: 'numeric' });

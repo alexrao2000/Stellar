@@ -63,7 +63,7 @@ def test_service_worker_is_revalidated_and_has_root_scope(client, monkeypatch):
     assert response.headers["cache-control"] == "no-cache"
     assert response.headers["service-worker-allowed"] == "/"
     assert response.headers["content-type"].startswith("text/javascript")
-    assert "/space-shell" in response.text and "/app-assets/ranges.js?v=9" in response.text
+    assert "/space-shell" in response.text and "/app-assets/ranges.js?v=10" in response.text
     assert "__BUILD__" not in response.text
     monkeypatch.setattr(server, "_sb", lambda: pytest.fail("The public shell must never fetch task data"))
     shell = client.get("/space-shell")
@@ -168,6 +168,6 @@ def test_range_assets_load_only_for_the_selected_layout(client, monkeypatch):
     for view in ("day", "month", "3days", "week", "custom"):
         html = client.get("/?view=" + view).text
         selected = view in {"3days", "week", "custom"}
-        assert ('<link rel="preload" as="script" href="/app-assets/ranges.js?v=9">' in html) == selected
+        assert ('<link rel="preload" as="script" href="/app-assets/ranges.js?v=10">' in html) == selected
         assert ('<link rel="preload" as="style" href="/app-assets/ranges.css?v=10">' in html) == selected
         assert "__RANGE_ASSETS__" not in html

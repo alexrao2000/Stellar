@@ -24,6 +24,14 @@
     if (!raw || raw.length > 2400) return null;
     try { const u = new URL(raw, location.origin); return u.origin === location.origin && allowed.has(u.pathname) && !u.searchParams.has('embedded') ? u.pathname + u.search + u.hash : null; } catch { return null; }
   };
+  const spaceShortcut = raw => {
+    const url = new URL(raw, location.origin);
+    if (url.searchParams.get('view') !== 'custom') {
+      url.searchParams.delete('day');
+      url.searchParams.delete('focus');
+    }
+    return url.pathname + url.search + url.hash;
+  };
   root.classList.toggle('sidebar-collapsed', read('stellar:sidebar-collapsed') === 'true');
   const legacy = { '/weight': 'weight', '/wake': 'wake', '/consistency': 'overview' };
   if (legacy[location.pathname]) { location.replace('/metrics?tab=' + legacy[location.pathname]); return; }
@@ -33,7 +41,7 @@
   const last = safe(read('stellar:last-location'));
   if (location.pathname === '/' && !location.search && !internal && (!entry || entry.type === 'navigate') && last && last !== '/') {
     const saved = new URL(last, location.origin);
-    if (saved.pathname === '/' || saved.pathname === '/today') window.stellarSpaceLocation = last;
+    if (saved.pathname === '/' || saved.pathname === '/today') window.stellarSpaceLocation = spaceShortcut(last);
     else { location.replace(last); return; }
   }
   const remember = () => {
@@ -43,7 +51,8 @@
     const section = ['/', '/today'].includes(location.pathname) ? 'tasks' : location.pathname === '/metrics' ? 'metrics' : null;
     if (section) write('stellar:location:' + section, url === '/' ? '/?view=day' : url);
     document.querySelectorAll('.sidenav a[data-section]').forEach(a => {
-      a.href = safe(read('stellar:location:' + a.dataset.section)) || (a.dataset.section === 'tasks' ? '/?view=day' : '/metrics');
+      const saved = safe(read('stellar:location:' + a.dataset.section));
+      a.href = a.dataset.section === 'tasks' ? spaceShortcut(saved || '/?view=day') : saved || '/metrics';
     });
   };
   for (const method of ['pushState', 'replaceState']) {

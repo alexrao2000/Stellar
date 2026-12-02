@@ -743,7 +743,9 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
   window.addEventListener('popstate', function (e) {
     var s = e.state || {};
     if (s.start) CUSTOM = { start: s.start, end: s.end };
-    go(s.view || 'day', s.day || BOOT.day, { pop: true });
+    var route = new URLSearchParams(location.search);
+    var view = s.view || route.get('view') || 'day';
+    go(view, view === 'custom' ? CUSTOM.end : validLaunchDate(route.get('day')) || todayNow(), { pop: true });
   });
 
   function esc(s) {
@@ -1500,8 +1502,6 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     return revalidate(true);
   });
   function legacyRefresh() { if (!window.StellarSync?.managed) revalidate(); else window.StellarSync.retry(); }
-  document.addEventListener('visibilitychange', legacyRefresh);
-  window.addEventListener('focus', legacyRefresh);
   window.addEventListener('storage', function (e) {
     if (e.key === 'stellar:records-changed') { recordsDirty = true; legacyRefresh(); }
     if (e.key === CACHE_READY && e.newValue === null) {
@@ -1548,7 +1548,7 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
   function urlFor(view, day) {
     if (view === 'day') return '/?day=' + day;
     if (view === 'custom') return '/?view=custom&start=' + CUSTOM.start + '&end=' + CUSTOM.end;
-    return '/?view=' + view + '&day=' + day;
+    return '/?view=' + view + (day === todayNow() ? '' : '&day=' + day);
   }
 
   function go(view, day, opts) {
@@ -1714,7 +1714,7 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     if (window.stellarRenderRange && rangeStylesReady) return Promise.resolve();
     return Promise.all([
       ['link', 'href', '/app-assets/ranges.css?v=10'],
-      ['script', 'src', '/app-assets/ranges.js?v=9']
+      ['script', 'src', '/app-assets/ranges.js?v=10']
     ].map(function ([tag, attribute, url]) {
       if (rangeAssets.has(url)) return rangeAssets.get(url);
       var promise = new Promise(function (resolve, reject) {
@@ -1965,19 +1965,21 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
 
   var shownToday = todayNow();
   function rollover() {
-    if (!window.stellarPageActive()) return;
+    if (!window.stellarPageActive()) return false;
     var t = todayNow();
-    if (t === shownToday) return;
+    if (t === shownToday || editingRecords()) return false;
     var was = shownToday;
     shownToday = t;
     BOOT.today = t;
-    var wasOnToday = VIEW === 'day' ? DAY === was : rangeOf(VIEW, DAY)[0] <= was && was <= rangeOf(VIEW, DAY)[1];
+    var wasOnToday = VIEW !== 'custom' && DAY === was;
     go(VIEW, wasOnToday ? t : DAY, { replace: true });
+    return true;
   }
-  document.addEventListener('visibilitychange', function () { if (window.stellarPageActive()) rollover(); });
-  window.addEventListener('focus', rollover);
-  window.addEventListener('pageshow', rollover);
-  window.addEventListener('stellar:visibility', function () { if (window.stellarPageActive()) { rollover(); revalidate(); } });
+  function resumeSpace() { if (window.stellarPageActive() && !rollover()) legacyRefresh(); }
+  document.addEventListener('visibilitychange', resumeSpace);
+  window.addEventListener('focus', resumeSpace);
+  window.addEventListener('pageshow', resumeSpace);
+  window.addEventListener('stellar:visibility', resumeSpace);
   setInterval(rollover, 60000);
 
   var weatherTrigger = document.getElementById('weather-open');
@@ -2035,6 +2037,9 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     } else {
       CUSTOM = { start: shiftDay(DAY, -6), end: DAY };
     }
+  } else if (VIEW !== 'custom' && !launch.has('day')) {
+    DAY = shownToday;
+    CUSTOM = { start: BOOT.start || shiftDay(DAY, -6), end: BOOT.end || DAY };
   }
   if (sessionReady) rememberSession();
   startupRead = go(VIEW, DAY, { replace: true, startup: true, focus: validLaunchDate(launch.get('focus')) }).then(function (applied) {

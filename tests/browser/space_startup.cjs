@@ -22,9 +22,9 @@ async function verifyRestore(browser, engine) {
     await page.clock.setFixedTime(new Date('2026-11-16T16:00:00Z'));
     await page.addInitScript(({ url, rows }) => {
       if (location.pathname !== '/' || location.search) return;
-      localStorage.setItem('stellar:last-location', url);
+      if (!localStorage.getItem('stellar:last-location')) localStorage.setItem('stellar:last-location', url);
       for (const [date, tasks] of Object.entries(rows)) localStorage.setItem('td:' + date, JSON.stringify(tasks));
-    }, { url, rows: payload(false).days });
+    }, { url: '/?view=3days&day=2026-11-08&focus=2026-11-08', rows: payload(false).days });
     let release, revision = 1, reads = 0, checks = 0, unauthorized = false;
     const liveRead = new Promise(resolve => { release = resolve; });
     const navigations = [];
@@ -36,6 +36,8 @@ async function verifyRestore(browser, engine) {
         if (unauthorized) return route.fulfill({ status: 401, json: { detail: 'Sign in required' } });
         if (reads === 1) {
           assert.equal(path.searchParams.get('with_revisions'), 'true');
+          assert.equal(path.searchParams.get('start'), days[0]);
+          assert.equal(path.searchParams.get('end'), days.at(-1));
           await liveRead;
         }
         return route.fulfill({ json: payload(revision > 1), headers: { 'X-Stellar-Revisions': JSON.stringify(version(revision)) } });
@@ -48,7 +50,8 @@ async function verifyRestore(browser, engine) {
     });
     await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
     await page.locator(row).first().waitFor();
-    assert.equal(new URL(page.url()).search, new URL(url, base).search);
+    assert.equal(new URL(page.url()).search, '?view=3days');
+    assert.equal(await page.locator('#pick').inputValue(), day, 'A fresh launch restores the range and selects today');
     assert.deepEqual(navigations, [base + '/']);
     assert.equal(reads, 1);
     assert.equal(checks, 0);
@@ -58,9 +61,17 @@ async function verifyRestore(browser, engine) {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(reads, 1, 'A matching revision leaves the opening read in place');
     revision = 2;
-    await page.evaluate(() => window.StellarSync.check());
-    await page.getByRole('button', { name: 'Morning run, Nov 16, Done', exact: true }).waitFor();
-    assert.equal(reads, 2, 'A newer revision still refreshes records');
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await page.getByRole('button', { name: 'Morning run, Nov 16, Done', exact: true }).waitFor({ timeout: 3000 });
+    assert.equal(reads, 2, 'Resuming checks for newer revisions before the next poll');
+
+    const historicalWeek = '/?view=week&day=2026-11-08';
+    await page.goto(base + historicalWeek);
+    assert.equal(await page.locator('#pick').inputValue(), '2026-11-08', 'An explicit link keeps its historical date');
+    const custom = '/?view=custom&start=2026-11-02&end=2026-11-06';
+    await page.evaluate(path => localStorage.setItem('stellar:last-location', path), custom);
+    await page.goto(base + '/', { referrer: 'http://example.test/' });
+    assert.equal(new URL(page.url()).search, new URL(custom, base).search, 'Saved custom bounds survive a fresh launch');
 
     unauthorized = true;
     await page.route('**/login?next=*', route => route.fulfill({ body: '<form id="signin">Sign in</form>', contentType: 'text/html' }));

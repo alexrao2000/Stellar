@@ -83,9 +83,11 @@
     };
     window.StellarSync = { get managed() { return versions !== null; }, get revisions() { return versions; }, _register: register, startAfter,
       subscribe(domains, refresh) { return register(window, domains, refresh); }, check, retry };
-    const wake = () => { delay = 10000; check(); retry(); };
+    const wake = () => { delay = 10000; if (!busy) check(); retry(); };
     window.addEventListener('focus', wake);
     window.addEventListener('online', wake);
+    window.addEventListener('stellar:section', wake);
+    window.addEventListener('storage', event => { if (event.key === 'stellar:records-changed') check(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); else clearTimeout(timer); });
     window.addEventListener('pagehide', () => { stopped = true; clearTimeout(timer); clearTimeout(retryTimer); });
     window.addEventListener('pageshow', event => { stopped = false; if (event.persisted) wake(); });
