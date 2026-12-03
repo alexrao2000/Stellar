@@ -500,7 +500,8 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
   var CACHE = {};
   var pending = {};
   var CACHE_READY = 'stellar:space-cache-ready';
-  var sessionReady = !BOOT.shell, sessionEnded = false, startupRead, startupVersions, resumePolling;
+  var sessionReady = !BOOT.shell, sessionEnded = false, startupRead, resumePolling;
+  var startupValidation = {}, validatedView = null;
   var startupApplied = false, startupSequence, startupDay;
   window.top.addEventListener('stellar:task-cache-cleared', function () { sessionEnded = true; });
   function rememberSession() {
@@ -514,13 +515,13 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
       window.top.stellarClearTaskCache?.();
       window.top.location.replace('/login?next=' + encodeURIComponent(location.pathname + location.search));
     }
-    if (!response.ok) return;
+    if (!response.ok && response.status !== 304) return;
     rememberSession();
-    if (startup || snapshot) {
-      var versions = null;
-      try { versions = JSON.parse(response.headers.get('X-Stellar-Revisions')); } catch (e) {}
-      if (startup) startupVersions = versions;
-      if (snapshot) snapshot.versions = versions;
+    var validation = startup ? startupValidation : snapshot;
+    if (validation) {
+      validation.versions = null;
+      try { validation.versions = JSON.parse(response.headers.get('X-Stellar-Revisions')); } catch (e) {}
+      validation.tag = response.headers.get('ETag');
     }
   }
 
@@ -615,9 +616,12 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     var key = day + ':' + epochAtStart;
     if (!forceFresh && pending[key]) return pending[key];
     var version = ++readVersion;
-    var request = fetch('/api/day/' + day + '?fresh=true' + (startup || snapshot ? '&with_revisions=true' : ''), { cache: 'no-store', signal: snapshot?.signal })
+    var validator = Array.isArray(CACHE[day]) && snapshot?.validator;
+    var request = fetch('/api/day/' + day + '?fresh=true' + (startup || snapshot ? '&with_revisions=true' : ''), { cache: 'no-store',
+      signal: snapshot?.signal, headers: validator ? { 'If-None-Match': validator } : {} })
       .then(function (r) {
         acceptRecords(r, startup, snapshot);
+        if (r.status === 304 && validator) return CACHE[day];
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       })
@@ -1516,8 +1520,8 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
         })) return true;
     if (initialVersionsPending) {
       initialVersionsPending = false;
-      if (!foreground && startupApplied && rangeSeq === startupSequence && DAY === startupDay && !recordsDirty && startupVersions && ['records', 'definitions'].every(function (scope) {
-        return startupVersions[scope] === observed[scope];
+      if (!foreground && startupApplied && rangeSeq === startupSequence && DAY === startupDay && !recordsDirty && startupValidation.versions && ['records', 'definitions'].every(function (scope) {
+        return startupValidation.versions[scope] === observed[scope];
       })) return true;
     }
     recordsDirty = true;
@@ -1652,9 +1656,13 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     });
     if (pending) return pending;
     var read = { start: start, end: end, epoch: writeEpoch, version: ++readVersion, order: orderVersion };
-    read.promise = fetch('/api/range?start=' + start + '&end=' + end + (startup || snapshot ? '&with_revisions=true' : ''), { cache: 'no-store', priority: background && !snapshot ? 'low' : 'high', signal: snapshot?.signal })
+    var validator = snapshot?.validator && held(daysIn(start, end)) && snapshot.validator;
+    read.promise = fetch('/api/range?start=' + start + '&end=' + end + (startup || snapshot ? '&with_revisions=true' : ''),
+      { cache: 'no-store', priority: background && !snapshot ? 'low' : 'high', signal: snapshot?.signal,
+        headers: validator ? { 'If-None-Match': validator } : {} })
       .then(function (res) {
         acceptRecords(res, startup, snapshot);
+        if (res.status === 304 && validator) return null;
         return res.json().then(function (j) {
           if (!res.ok) throw new Error(j.detail || ('HTTP ' + res.status));
           return j;
@@ -1689,6 +1697,7 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
         if (seq !== rangeSeq) return false;
         if (!SHOWN && read.epoch !== writeEpoch && !editingRecords()) return loadRange(days, background, forceFresh, false, snapshot);
         if (read.epoch !== writeEpoch || editingRecords()) { recordsDirty = true; return false; }
+        if (data === null) return true;
         var beforeOrder = ORDER, changed = cacheRange(days, data.days, read.version);
         if (Array.isArray(data.order)) learnOrder(data.order, read.version, read.order);
         if (!SHOWN) say('');
@@ -2008,10 +2017,13 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     }
     foregroundNeeded = false;
     var controller = new AbortController();
-    var snapshot = { sequence: rangeSeq, day: DAY, started: now, pending: true, signal: controller.signal };
+    var validator = onCurrentView(validatedView) && validatedView.epoch === writeEpoch ? validatedView.tag : null;
+    var snapshot = { sequence: rangeSeq, day: DAY, epoch: writeEpoch, validator: validator,
+      started: now, pending: true, signal: controller.signal };
     var timeout = setTimeout(function () { controller.abort(); }, 8000);
     foregroundRead = snapshot;
     snapshot.promise = revalidate(true, snapshot).then(function (applied) {
+      if (applied && onCurrentView(snapshot)) validatedView = snapshot;
       if (!applied && recordsDirty && onCurrentView(snapshot) && !editingRecords() && navigator.onLine) {
         var status = document.getElementById('status');
         if (!status.textContent || status.textContent === 'Checking for updates…') say('Showing saved tasks. Could not check for updates.', true);
@@ -2106,10 +2118,12 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
   if (sessionReady) rememberSession();
   startupRead = go(VIEW, DAY, { replace: true, startup: true, focus: validLaunchDate(launch.get('focus')) }).then(function (applied) {
     startupApplied = applied === true;
+    if (startupApplied && onCurrentView(startupValidation)) validatedView = startupValidation;
     return applied;
   });
   startupSequence = rangeSeq;
   startupDay = DAY;
-  resumePolling = window.StellarSync?.startAfter?.(startupRead, function () { return startupVersions; });
+  Object.assign(startupValidation, { sequence: startupSequence, day: startupDay, epoch: writeEpoch });
+  resumePolling = window.StellarSync?.startAfter?.(startupRead, function () { return startupValidation.versions; });
 })();
 </script>

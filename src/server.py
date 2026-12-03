@@ -26,9 +26,9 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel
@@ -683,13 +683,26 @@ def _sync_versions() -> dict[str, str]:
     return versions
 
 
-def _sync_baseline(response: Response) -> None:
-    """Read the revision before the records so a concurrent edit stays detectable."""
+def _space_validator(response: Response, view: str, start: str, end: str, validator: str | None) -> Response | None:
+    """Read revisions before records so a concurrent edit stays detectable."""
+    from hashlib import sha256
+
     try:
         versions = _sync_versions()
     except (PostgrestError, HTTPException):
-        return
-    response.headers["X-Stellar-Revisions"] = json.dumps(versions, separators=(",", ":"))
+        return None
+    parts = ("space-v1", view, start, end, versions["records"], versions["definitions"])
+    etag = '"' + sha256(":".join(parts).encode()).hexdigest() + '"'
+    headers = {
+        "Cache-Control": "no-store",
+        "Vary": "Cookie",
+        "X-Stellar-Revisions": json.dumps(versions, separators=(",", ":")),
+        "ETag": etag,
+    }
+    if validator == etag:
+        return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
+    return None
 
 
 @app.get("/api/changes")
@@ -1226,7 +1239,8 @@ def _recurring_defs() -> list[dict]:
 
 
 @app.get("/api/day/{day}")
-def api_day(day: str, response: Response, fresh: bool = False, with_revisions: bool = False) -> list[dict]:
+def api_day(day: str, response: Response, fresh: bool = False, with_revisions: bool = False,
+            if_none_match: Annotated[str | None, Header()] = None) -> list[dict]:
     """A day's tasks, ordered as the check-in page shows them.
 
     Background prefetches use the cached history, but the day actually visible
@@ -1238,7 +1252,9 @@ def api_day(day: str, response: Response, fresh: bool = False, with_revisions: b
     """
     _check_day(day)
     if with_revisions:
-        _sync_baseline(response)
+        unchanged = _space_validator(response, "day", day, day, if_none_match)
+        if unchanged is not None:
+            return unchanged
     defs = _definitions(fresh=True)
     live = [d for d in defs if _live(d)]
     hidden = _binned_titles(defs)
@@ -1281,7 +1297,8 @@ RANGE_MAX_DAYS = 62
 
 
 @app.get("/api/range")
-def api_range(start: str, end: str, response: Response, with_revisions: bool = False) -> dict:
+def api_range(start: str, end: str, response: Response, with_revisions: bool = False,
+              if_none_match: Annotated[str | None, Header()] = None) -> dict:
     """Every day from start to end inclusive, each as /api/day would return it.
 
     Read the month's worth of rows together, paging only if it exceeds the
@@ -1296,7 +1313,9 @@ def api_range(start: str, end: str, response: Response, with_revisions: bool = F
         raise HTTPException(400, f"at most {RANGE_MAX_DAYS} days at a time")
     response.headers["Cache-Control"] = "no-store"
     if with_revisions:
-        _sync_baseline(response)
+        unchanged = _space_validator(response, "range", start, end, if_none_match)
+        if unchanged is not None:
+            return unchanged
 
     defs = _definitions(fresh=True)
     live = [d for d in defs if _live(d)]

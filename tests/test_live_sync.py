@@ -3,7 +3,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException, Response
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
@@ -80,15 +80,33 @@ def test_startup_revision_is_read_before_tasks(monkeypatch):
     monkeypatch.setattr(server, "_sync_versions", versions)
     monkeypatch.setattr(server, "_definitions", definitions)
     monkeypatch.setattr(server, "_sb", EmptyQuery)
-    for read in (
-        lambda response: server.api_day("2026-11-16", response, with_revisions=True),
-        lambda response: server.api_range("2026-11-15", "2026-11-17", response, with_revisions=True),
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+    client = TestClient(server.app)
+    for url in (
+        "/api/day/2026-11-16?with_revisions=true",
+        "/api/range?start=2026-11-15&end=2026-11-17&with_revisions=true",
     ):
         calls.clear()
-        response = Response()
-        read(response)
+        response = client.get(url)
+        assert response.status_code == 200
         assert calls == ["versions", "definitions", "task_history"]
         assert json.loads(response.headers["X-Stellar-Revisions"]) == revision
+
+        calls.clear()
+        revision["pool"] = str(int(revision["pool"]) + 1)
+        headers = {"If-None-Match": response.headers["ETag"]}
+        unchanged = client.get(url, headers=headers)
+        assert unchanged.status_code == 304
+        assert unchanged.content == b""
+        assert calls == ["versions"]
+        assert json.loads(unchanged.headers["X-Stellar-Revisions"]) == revision
+
+        calls.clear()
+        revision["records"] = str(int(revision["records"]) + 1)
+        updated = client.get(url, headers=headers)
+        assert updated.status_code == 200
+        assert calls == ["versions", "definitions", "task_history"]
+        assert updated.headers["ETag"] != response.headers["ETag"]
 
 
 def test_sync_endpoints_require_a_session(monkeypatch):

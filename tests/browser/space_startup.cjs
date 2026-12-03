@@ -2,6 +2,8 @@
    from device storage. Test the real worker with Chromium offline and with
    API requests blocked in WebKit, whose offline mode rejects cached navigations. */
 const assert = require('node:assert/strict');
+const { createServer } = require('node:http');
+const { once } = require('node:events');
 const { chromium, webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = process.env.STELLAR_TEST_URL || 'http://127.0.0.1:8000';
 const day = '2026-11-16', days = ['2026-11-15', day, '2026-11-17'];
@@ -16,6 +18,23 @@ const payload = done => ({
 const row = '.range-table-compact .range-task-name';
 
 async function verifyRestore(browser, engine) {
+  // WebKit requires an actual HTTP response for a 304.
+  const conditional = createServer((request, response) => {
+    const cors = {
+      'Access-Control-Allow-Origin': new URL(base).origin,
+      'Access-Control-Allow-Headers': 'If-None-Match',
+      'Access-Control-Expose-Headers': 'ETag, X-Stellar-Revisions',
+    };
+    const tag = request.headers['if-none-match'];
+    const match = /^"range-(\d+)"$/.exec(tag);
+    if (request.method === 'OPTIONS') response.writeHead(204, cors);
+    else if (match) response.writeHead(304, { ...cors, ETag: tag, 'X-Stellar-Revisions': JSON.stringify(version(match[1])) });
+    else response.writeHead(412, cors);
+    response.end();
+  });
+  conditional.listen(0, '127.0.0.1');
+  await once(conditional, 'listening');
+  const unchangedURL = 'http://127.0.0.1:' + conditional.address().port + '/api/range';
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
   try {
     const page = await context.newPage();
@@ -25,8 +44,9 @@ async function verifyRestore(browser, engine) {
       if (!localStorage.getItem('stellar:last-location')) localStorage.setItem('stellar:last-location', url);
       for (const [date, tasks] of Object.entries(rows)) localStorage.setItem('td:' + date, JSON.stringify(tasks));
     }, { url: '/?view=3days&day=2026-11-08&focus=2026-11-08', rows: payload(false).days });
-    let release, revision = 1, reads = 0, checks = 0, unauthorized = false;
+    let release, releaseResume, revision = 1, reads = 0, bodies = 0, checks = 0, unauthorized = false;
     const liveRead = new Promise(resolve => { release = resolve; });
+    const resumeRead = new Promise(resolve => { releaseResume = resolve; });
     const navigations = [];
     page.on('request', request => { if (request.resourceType() === 'document') navigations.push(request.url()); });
     await page.route('**/api/**', async route => {
@@ -40,7 +60,11 @@ async function verifyRestore(browser, engine) {
           assert.equal(path.searchParams.get('end'), days.at(-1));
           await liveRead;
         }
-        return route.fulfill({ json: payload(revision > 1), headers: { 'X-Stellar-Revisions': JSON.stringify(version(revision)) } });
+        const headers = { 'X-Stellar-Revisions': JSON.stringify(version(revision)), ETag: '"range-' + revision + '"' };
+        if (route.request().headers()['if-none-match'] === headers.ETag) return route.continue({ url: unchangedURL });
+        if (reads === 3) await resumeRead;
+        bodies++;
+        return route.fulfill({ json: payload(revision > 1), headers });
       }
       if (path.pathname === '/api/changes') {
         checks++;
@@ -60,10 +84,25 @@ async function verifyRestore(browser, engine) {
     await page.evaluate(() => window.StellarSync.check());
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(reads, 1, 'A matching revision leaves the opening read in place');
-    revision = 2;
+    const unchanged = page.waitForResponse(response => new URL(response.url()).pathname === '/api/range' && response.status() === 304);
     await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await unchanged;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(reads, 2);
+    assert.equal(bodies, 1, 'Returning to an unchanged range transfers no task data');
+
+    revision = 2;
+    await page.clock.setFixedTime(new Date('2026-11-16T16:00:01Z'));
+    const latest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/range');
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await latest;
+    assert.equal(await page.locator(row).first().textContent(), 'Morning run', 'Cached tasks stay up while the resumed read is blocked');
+    assert.equal(bodies, 1);
+    assert.deepEqual(navigations, [base + '/']);
+    releaseResume();
     await page.getByRole('button', { name: 'Morning run, Nov 16, Done', exact: true }).waitFor({ timeout: 3000 });
-    assert.equal(reads, 2, 'Resuming checks for newer revisions before the next poll');
+    assert.equal(reads, 3, 'A changed revision loads the visible range exactly once');
+    assert.equal(bodies, 2);
 
     const historicalWeek = '/?view=week&day=2026-11-08';
     await page.goto(base + historicalWeek);
@@ -80,7 +119,10 @@ async function verifyRestore(browser, engine) {
     assert.equal(await page.evaluate(() => localStorage.getItem('stellar:space-cache-ready')), null);
     assert.equal(await page.evaluate(() => localStorage.getItem('td:2026-11-16')), null);
     console.log(engine + ': one-document restore, immediate cached tasks, revision deduplication and signed-out cache clearing passed');
-  } finally { await context.close(); }
+  } finally {
+    await context.close();
+    await new Promise(resolve => conditional.close(resolve));
+  }
 }
 
 async function verifyOfflineShell(browser, engine) {
