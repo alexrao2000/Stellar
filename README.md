@@ -76,8 +76,11 @@ Use **Settings → Tasks** to create a custom task or choose from **Starter task
 Add **Wake Up** to record a time in Space and track it in Metrics.
 
 Configure task duration, time windows, weather limits, and calendar icons under
-**Settings → Tasks → Plan**. Calendar connections support Google Calendar,
-Outlook, and read-only HTTPS iCalendar subscriptions. Account connections require
+**Settings → Tasks → Plan**. Calendar suggests slots around Stellar events, even
+before you connect another calendar. Suggestions update when connected calendars
+or the forecast change. Pending calendar checks make suggestions provisional.
+Calendar connections support Google Calendar, Outlook, and read-only HTTPS
+iCalendar subscriptions. Account connections require
 provider OAuth setup. The authorization flow prompts for read-only or two-way
 access, and event editors show the destination calendar. See the
 [calendar connection setup](docs/calendar-connections.md).

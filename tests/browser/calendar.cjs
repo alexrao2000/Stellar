@@ -15,7 +15,7 @@ async function check(engine, mobile) {
       isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block' });
     await context.addInitScript(() => localStorage.setItem('stellar:weather:place', JSON.stringify({ name: 'Sample City', latitude: 10, longitude: 20 })));
     const page = await context.newPage(); page.setDefaultTimeout(8000);
-    await page.clock.setFixedTime(new Date(hour(8) * 1000));
+    await page.clock.install({ time: new Date(hour(8) * 1000) });
     const errors = [], documents = [], mutations = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('request', req => { if (req.resourceType() === 'document') documents.push(req.url()); if (req.method() !== 'GET') mutations.push(new URL(req.url()).pathname); });
@@ -24,10 +24,15 @@ async function check(engine, mobile) {
     const makeEvent = (id, title, start, end, extra = {}) => ({ id, title, starts_at: new Date(start * 1000).toISOString(), ends_at: new Date(end * 1000).toISOString(),
       notes: '', all_day: false, kind: 'event', task_title: null, run_day: null, time_zone: 'America/Los_Angeles', updated_at: '2026-11-16T16:00:00.000Z', ...extra });
     let stored = [makeEvent('00000000-0000-0000-0000-000000000001', 'Planning session', hour(9), hour(10))];
-    let releaseWeather; const pendingWeather = new Promise(resolve => { releaseWeather = resolve; });
+    let releaseWeather, wetToday = false; const pendingWeather = new Promise(resolve => { releaseWeather = resolve; });
     await context.route('**/api/**', async route => {
       const req = route.request(), url = new URL(req.url());
-      if (url.pathname === '/api/weather/forecast') { await pendingWeather; return route.fulfill({ json: forecast() }); }
+      if (url.pathname === '/api/weather/forecast') {
+        await pendingWeather;
+        const data = forecast();
+        if (wetToday) data.hourly.precipitation_probability.fill(100, 0, 24);
+        return route.fulfill({ json: data });
+      }
       if (url.pathname === '/api/calendar/external-events') return route.fulfill({ json: { events: [], complete: true, errors: [], connections: [] } });
       if (url.pathname === '/api/calendar/task-planning') return route.fulfill({ json: { tasks: [{ series_id: 1, title: 'Run', titles: ['Run'], starts_on: today,
         rule: { enabled: true, duration_minutes: 10, earliest: 420, latest: 1260, weather: 'dry', daylight_only: true, min_temperature_c: 2, max_temperature_c: 30, max_rain_percent: 30, max_wind_kph: 40, buffer_minutes: 0 } }] } });
@@ -51,6 +56,13 @@ async function check(engine, mobile) {
     await page.locator(`.cal-event[data-slot="${hour(10)}"]`).waitFor();
     assert.equal(await page.locator('.cal-day-column[data-day="2026-11-17"] .is-suggestion').count(), 3);
     assert.equal(mutations.length, 0, 'Recommendations do not write any reservations');
+    wetToday = true;
+    await page.clock.fastForward(16 * 60000);
+    await page.locator(`.cal-day-column[data-day="${today}"] .is-suggestion`).first().waitFor({ state: 'hidden' });
+    assert.equal(mutations.length, 0, 'A weather update changes the calendar suggestions without booking');
+    wetToday = false;
+    await page.getByRole('button', { name: 'Refresh forecast', exact: true }).click();
+    await page.locator(`.cal-event[data-slot="${hour(10)}"]`).waitFor();
     await page.locator(`.cal-event[data-slot="${hour(10)}"]`).click();
     const run = page.getByRole('dialog', { name: 'Run', exact: true });
     assert.equal(stored.length, 1);

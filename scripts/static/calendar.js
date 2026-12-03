@@ -1,6 +1,6 @@
-/* Calendar events load independently of weather and task records. Only a fully
-   read busy schedule can produce suggestions. Private events stay in memory;
-   saved view, running hours and weather location are ordinary preferences.
+/* Calendar events load independently of weather and task records. Suggestions
+   use the calendars available so far, and bookings require all connected calendars.
+   Private events stay in memory. View, running hours and weather location are preferences.
    Visibility-aware refreshes retain the page and never replace an open editor.
    Booking uses stable IDs, server versions and database conflict checks.
 */
@@ -64,6 +64,9 @@ const defaults = [{ name: 'Fremont', detail: 'California, United States', latitu
 const span = () => { const first = view === 'week' ? weekStart(selectedDay) : selectedDay; return Array.from({ length: view === 'week' ? 7 : 1 }, (_, i) => shiftDay(first, i)); };
 const active = () => !document.hidden && window.stellarPageActive?.() !== false;
 const editing = () => !!document.querySelector('.cal-dialog[open]');
+const forecastRefresh = 15 * 60000, forecastExpiry = 45 * 60000;
+const usableForecast = () => forecast && Date.now() - forecastAt < forecastExpiry ? forecast : null;
+const slotsCount = () => plans.reduce((sum, day) => sum + day.slots.length, 0);
 
 async function request(url, options = {}) {
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 12000);
@@ -93,20 +96,21 @@ function status() {
   $('#cal-weather-retry').disabled = weatherPending || !place;
   const task = plannedTask(), needsWeather = task && (task.rule.weather !== 'any' || task.rule.daylight_only);
   $('#cal-weather-status').textContent = !planningReady ? 'Loading task planning settings…' : !task ? 'No tasks are available for planning.' :
-    !eventsReady || !externalReady || !recordsReady ? 'Checking all calendars and task records…' : needsWeather && (!forecast || weatherError) ?
+    !eventsReady || !recordsReady ? 'Checking Stellar events and task records…' : needsWeather && (!usableForecast() || weatherError) ?
     weatherError || (!place ? 'Choose a weather location for this task.' : 'Loading the forecast required for this task…') :
-    `${plans.reduce((sum, day) => sum + day.slots.length, 0)} slots fit this task and your calendars`;
+    externalReady ? `${slotsCount()} suggested slots fit this task` :
+    `${slotsCount()} provisional slots · ${externalError ? 'Some calendar conflicts are unverified' : 'Checking connected calendars…'}`;
 
 }
 
 function calculate() {
   const days = span(), task = plannedTask();
   const needsWeather = task && (task.rule.weather !== 'any' || task.rule.daylight_only);
-  const weather = forecast && Date.now() - forecastAt < 45 * 60000 ? forecast : null;
-  if (task && eventsReady && externalReady && planningReady && recordsReady && (!needsWeather || weather)) {
+  const weather = usableForecast();
+  if (task && eventsReady && planningReady && recordsReady && (!needsWeather || weather)) {
     plans = taskSuggestions(weather, { task, days, events, records, timeZone: tz, now: Date.now() / 1000 });
   } else plans = days.map(day => ({ day, slots: [], reason: !planningReady ? 'Task settings unavailable' : !task ? 'No tasks available for planning' :
-    !eventsReady || !externalReady ? 'Waiting for all connected calendars' : !recordsReady ? 'Task records unavailable' : 'Weather forecast required for this task' }));
+    !eventsReady ? 'Waiting for the Stellar calendar' : !recordsReady ? 'Task records unavailable' : 'Weather forecast required for this task' }));
   lastPlanTime = Date.now();
 }
 
@@ -212,7 +216,7 @@ function render() {
         button = element('button', null, 'cal-event is-suggestion'); button.dataset.slot = item.slot.start;
         const label = item.anchor == null ? `${timeLabel(item.slot.start)} · ${item.slot.taskTitle}` : item.slot.taskTitle;
         button.append(element('strong', `✧ ${label}`));
-        button.setAttribute('aria-label', `${dayLabel(day)}, ${timeLabel(item.slot.start)}, suggested ${item.slot.taskTitle}, ${durationLabel(item.slot.end - item.slot.start)}${item.slot.rank === 1 ? ', best match' : ''}`);
+        button.setAttribute('aria-label', `${dayLabel(day)}, ${timeLabel(item.slot.start)}, suggested ${item.slot.taskTitle}, ${durationLabel(item.slot.end - item.slot.start)}${!externalReady ? ', provisional' : item.slot.rank === 1 ? ', best match' : ''}`);
         button.title = slotDescription(item.slot);
         button.addEventListener('click', () => openRun(item.slot));
       } else button = eventButton(item);
@@ -254,7 +258,14 @@ function remember() {
 }
 
 function navigate(day = selectedDay, nextView = view) {
-  selectedDay = day; view = nextView; eventsReady = recordsReady = externalReady = false; eventTag = ''; remember(); render(); loadEvents(); loadRecords();
+  const previous = span().join();
+  selectedDay = day; view = nextView;
+  if (previous !== span().join()) {
+    eventsReady = recordsReady = externalReady = false;
+    localEvents = []; externalEvents = []; events = [];
+    eventTag = ''; externalChecked = 0;
+  }
+  remember(); render(); loadEvents(); loadRecords();
 }
 
 async function loadEvents(force = false) {
@@ -298,8 +309,8 @@ async function loadRecords(force = false) {
 
 function restoreForecast() {
   const cached = read('stellar:weather:forecast');
-  if (place && cached?.key === pointKey(place) && cached.at > forecastAt && Date.now() - cached.at < 45 * 60000) {
-    try { forecast = readForecast(cached.data); forecastAt = cached.at; return true; } catch {}
+  if (place && cached?.key === pointKey(place) && cached.at > forecastAt && Date.now() - cached.at < forecastExpiry) {
+    try { forecast = readForecast(cached.data); forecastAt = cached.at; weatherError = ''; return true; } catch {}
   }
   return false;
 }
@@ -307,12 +318,16 @@ function restoreForecast() {
 async function loadForecast(force = false) {
   if (!place || !active()) return;
   if (forecastJob) return forecastJob;
-  if (!force && Date.now() - forecastAt < 15 * 60000) return;
+  if (!force && Date.now() - forecastAt < forecastRefresh) return;
   const ticket = locationSeq, city = place;
   weatherPending = true; weatherError = ''; status();
   const promise = requestWeatherForecast(city, force).then(data => {
     if (ticket !== locationSeq) return;
-    forecast = readForecast(data); forecastAt = Date.now();
+    forecast = readForecast(data);
+    const cached = read('stellar:weather:forecast');
+    const receivedAt = Date.now();
+    forecastAt = cached?.key === pointKey(city) && receivedAt - cached.at < forecastRefresh &&
+      (!force || cached.at > forecastAt) ? cached.at : receivedAt;
   }).catch(error => { if (ticket === locationSeq) weatherError = (forecast ? 'Last available forecast. ' : '') + error.message; })
     .finally(() => { if (ticket === locationSeq) { weatherPending = false; forecastJob = null; if (!editing()) render(); else status(); } });
   forecastJob = promise; return promise;
@@ -369,7 +384,8 @@ function openRun(slot) {
   $('#cal-book-run').textContent = 'Schedule ' + slot.taskTitle;
   $('#cal-run-weather').textContent = slotDescription(slot);
   populateDestinations($('#cal-run-destination'));
-  $('#cal-run .cal-form-error').textContent = ''; $('#cal-run').showModal();
+  $('#cal-run .cal-form-error').textContent = externalReady ? '' : 'This slot is provisional while connected calendars are checked.';
+  $('#cal-run').showModal();
 }
 
 async function writeEvent(body, dialog, method = 'POST') {
@@ -426,7 +442,15 @@ $('#cal-event-form').kind.addEventListener('change', event => {
 });
 $('#cal-book-run').addEventListener('click', () => {
   if (!booking || Date.now() / 1000 >= booking.start) { $('#cal-run .cal-form-error').textContent = 'This slot has passed. Choose another suggestion.'; return; }
-  if (!eventsReady || !externalReady || !recordsReady || !planningReady || !plans.some(day => day.slots.some(slot => slot.start === booking.start && slot.end === booking.end && slot.taskSeriesId === booking.taskSeriesId))) { $('#cal-run .cal-form-error').textContent = 'Refresh the calendars and task settings before reserving this slot.'; return; }
+  if (!eventsReady || !externalReady || !recordsReady || !planningReady) {
+    $('#cal-run .cal-form-error').textContent = 'Check your calendars and task settings before reserving this slot.';
+    return;
+  }
+  calculate();
+  if (!plans.some(day => day.slots.some(slot => slot.start === booking.start && slot.end === booking.end && slot.taskSeriesId === booking.taskSeriesId))) {
+    $('#cal-run .cal-form-error').textContent = 'This slot is no longer recommended. Choose an updated time on the calendar.';
+    return;
+  }
   if (records[booking.day]?.some(row => row.title === booking.taskTitle && row.is_completed)) { $('#cal-run .cal-form-error').textContent = 'This run is already recorded. No reservation is needed.'; return; }
   writeEvent({ id: creatorId, title: booking.taskTitle, notes: '', starts_at: new Date(booking.start * 1000).toISOString(), ends_at: new Date(booking.end * 1000).toISOString(),
     all_day: false, kind: 'task', task_title: booking.taskTitle, task_series_id: booking.taskSeriesId }, $('#cal-run'));
@@ -467,13 +491,14 @@ $('#cal-city-search').addEventListener('submit', async event => {
   } catch (error) { if (ticket === citySeq) $('#cal-city-status').textContent = error.message; }
 });
 window.addEventListener('storage', event => {
-  if (['stellar:calendar:changed', 'stellar:calendar:connections-changed'].includes(event.key)) { externalChecked = 0; loadEvents(true); }
+  if (event.key === 'stellar:calendar:changed') loadEvents(true);
+  if (event.key === 'stellar:calendar:connections-changed') refreshConnections();
   if (event.key === 'stellar:calendar:planning-changed') { planningChecked = 0; loadPlanning(true); }
   if (event.key === 'stellar:weather:place') {
     const city = read(event.key);
     if (cityValid(city) && (!place || pointKey(city) !== pointKey(place))) { place = city; locationSeq++; forecast = null; forecastAt = 0; forecastJob = null; restoreForecast(); render(); loadForecast(); }
   }
-  if (event.key === 'stellar:weather:forecast') { restoreForecast(); if (active() && !editing()) render(); }
+  if (event.key === 'stellar:weather:forecast' && restoreForecast() && active() && !editing()) render();
 });
 function resume() {
   if (!active()) return;
@@ -484,7 +509,12 @@ function resume() {
 window.addEventListener('focus', resume); window.addEventListener('pageshow', resume); window.addEventListener('stellar:visibility', resume);
 document.addEventListener('visibilitychange', () => { if (active()) resume(); });
 window.StellarSync?.subscribe(['records', 'definitions'], () => loadRecords());
-setInterval(() => { if (active()) { loadEvents(); loadPlanning(); if (Date.now() - lastPlanTime > 5 * 60000 && !editing()) { render(); loadForecast(); } else paintNow(); } }, 30000);
+setInterval(() => {
+  if (!active()) return;
+  loadEvents(); loadPlanning(); loadForecast();
+  if (Date.now() - lastPlanTime > 5 * 60000 && !editing()) render();
+  else paintNow();
+}, 30000);
 $('#cal-timezone').textContent = tz.replaceAll('_', ' ');
 document.querySelectorAll('[data-calendar-timezone]').forEach(node => { node.textContent = tz.replaceAll('_', ' '); });
 restoreForecast(); remember(); render(); loadEvents(); loadPlanning(); loadRecords(); loadForecast();
@@ -512,6 +542,13 @@ function populateDestinations(select, event) {
   if (![...select.options].some(o => o.value === selected)) selected = 'local';
   select.value = selected;
 }
+function refreshConnections() {
+  externalSeq++; externalJob = null; externalChecked = 0; externalReady = false; externalError = '';
+  if (!active()) return;
+  if (!editing()) render(); else status();
+  loadExternal(true);
+}
+
 async function loadExternal(force = false) {
   if (!active() || !force && editing()) return;
   const days = span(), key = days[0] + ':' + days.at(-1);
@@ -521,12 +558,19 @@ async function loadExternal(force = false) {
   const promise = request('/api/calendar/external-events?' + new URLSearchParams({ start: days[0], end: days.at(-1), fresh: String(force) }), { priority: 'low' })
     .then(({ data }) => {
       if (ticket !== externalSeq) return;
-      if (!Array.isArray(data.events) || typeof data.complete !== 'boolean') throw new Error('Connected calendars could not load. Task suggestions are paused.');
-      externalEvents = data.events; connections = data.connections || []; externalReady = data.complete;
-      externalError = data.complete ? '' : 'A connected calendar could not sync. Task suggestions are paused until all calendars are available.';
+      if (!Array.isArray(data.events) || typeof data.complete !== 'boolean') throw new Error('Could not check connected calendars.');
+      const failed = new Set((data.errors || []).map(error => error.id));
+      const currentIds = new Set(data.events.map(event => event.id));
+      const retained = externalKey === key ? externalEvents.filter(event => failed.has(event.connection_id) && !currentIds.has(event.id)) : [];
+      externalEvents = [...data.events, ...retained]; connections = data.connections || []; externalReady = data.complete;
+      externalError = data.complete ? '' : 'A connected calendar could not sync. Suggestions are provisional.';
       externalKey = key; externalChecked = Date.now(); events = [...localEvents, ...externalEvents];
       if (!editing()) render(); else status();
-    }).catch(error => { if (ticket === externalSeq) { externalReady = false; externalError = error.message; if (!editing()) render(); else status(); } })
+    }).catch(error => {
+      if (ticket !== externalSeq) return;
+      externalKey = key; externalChecked = Date.now(); externalReady = false; externalError = error.message;
+      if (!editing()) render(); else status();
+    })
     .finally(() => { if (ticket === externalSeq) externalJob = null; });
   externalJob = { key, promise }; return promise;
 }
@@ -559,8 +603,8 @@ $('#cal-event-task').addEventListener('change', event => {
   const task = plannedTasks.find(t => String(t.series_id) === event.target.value);
   if (task) setEditorDuration($('#cal-event-form'), taskDurationSeconds(task.rule));
 });
-const connectionPanel = mountConnections($('#cal-connections'), () => { externalChecked = 0; loadExternal(true); });
+const connectionPanel = mountConnections($('#cal-connections'));
 connectionPanel.dialog.addEventListener('close', () => { if (!mutating) render(); });
 if (connectionResult) { connectionPanel.open(); if (connectionResult !== 'connected') $('#cal-status').textContent = 'Calendar authorization was cancelled or could not finish. Try connecting again.'; }
 window.addEventListener('stellar:calendar:planning-changed', () => loadPlanning(true));
-window.addEventListener('stellar:calendar:connections-changed', () => loadExternal(true));
+window.addEventListener('stellar:calendar:connections-changed', refreshConnections);

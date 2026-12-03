@@ -52,9 +52,12 @@ async function check(engine, mobile) {
     });
     await page.goto(base + '/calendar?day=' + today + '&view=day');
     await page.getByRole('button', { name: /Local planning/ }).waitFor();
-    assert.equal(await page.locator('.is-suggestion').count(), 0, 'A partial schedule never produces a suggestion');
-    releaseExternal();
     await page.locator('.is-suggestion').first().waitFor();
+    await page.getByText(/provisional slots/).waitFor();
+    assert.equal(+(await page.locator('.is-suggestion').first().getAttribute('data-slot')), hour(10),
+      'Stellar events already constrain suggestions during external sync');
+    releaseExternal();
+    await page.getByText(/suggested slots fit this task/).waitFor();
     const selector = await page.locator('#cal-plan-task').evaluate(el => {
       const css = getComputedStyle(el);
       return { appearance: css.appearance, padding: parseFloat(css.paddingRight), width: el.clientWidth };
@@ -63,6 +66,12 @@ async function check(engine, mobile) {
     assert(selector.padding >= 32 && selector.width > selector.padding + 24, 'Selector reserves room for the chevron');
     const first = +(await page.locator('.is-suggestion').first().getAttribute('data-slot'));
     assert(first >= hour(11), 'Indoor task fits after both local and connected events without weather');
+    external = [{ ...external[0], ends_at: new Date(hour(12) * 1000).toISOString() }];
+    await page.evaluate(() => window.dispatchEvent(new Event('stellar:calendar:connections-changed')));
+    await page.waitForFunction(earliest => {
+      const first = document.querySelector('.is-suggestion[data-slot]');
+      return first && +first.dataset.slot >= earliest;
+    }, hour(12));
     await page.getByRole('button', { name: /Read-only work meeting/ }).click();
     const readonly = page.getByRole('dialog', { name: 'Calendar event · read only' });
     assert(await readonly.getByLabel('Title', { exact: true }).isDisabled());
