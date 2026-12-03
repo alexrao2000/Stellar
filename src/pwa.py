@@ -79,7 +79,7 @@ HEAD = """<meta charset="utf-8">
 <script src="/app-assets/navigation.js?v=7"></script>
 <script src="/app-assets/sections.js?v=4"></script>
 <link rel="stylesheet" href="/app-assets/sections.css?v=2">
-<script src="/app-assets/sync.js?v=4"></script>
+<script src="/app-assets/sync.js?v=5"></script>
 <script src="/app-assets/reports.js?v=10"></script>
 <link rel="stylesheet" href="/app-assets/reports.css?v=13">
 <link rel="stylesheet" href="/app-assets/app.css?v=8">

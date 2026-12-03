@@ -1201,10 +1201,19 @@ def _materialize(day: str, title: str) -> dict:
     due = next((d for d in _scheduled(day, [], live) if d["title"] == title), None)
     if due is None:
         raise HTTPException(404, f"{title!r} isn't scheduled on {day}")
-    created = client.table("task_history").insert({
-        "day": day, "list_title": due["list_title"], "title": title,
-        "status": "needsAction", "is_completed": False,
-    }).execute().data or []
+    try:
+        created = client.table("task_history").insert({
+            "day": day, "list_title": due["list_title"], "title": title,
+            "status": "needsAction", "is_completed": False,
+        }).execute().data or []
+    except PostgrestError as exc:
+        if exc.code == "23505":
+            # Another device can materialize this scheduled task first.
+            existing = next((r for r in _day_rows(client, day)
+                             if r["title"] == title and r["list_title"] == due["list_title"]), None)
+            if existing is not None:
+                return existing
+        raise
     if not created:
         raise HTTPException(500, "insert returned nothing")
     _cache_apply(created)
@@ -1345,9 +1354,20 @@ def api_check(day: str, title: str, done: bool) -> dict:
     return res.data[0] if res.data else row
 
 
+TaskReportState = Literal["done", "incomplete", "unreported", "unknown"]
+
+
 class TaskReport(BaseModel):
     title: str
-    state: Literal["done", "incomplete", "unreported", "unknown"]
+    state: TaskReportState
+    expected_state: TaskReportState | None = None
+
+
+def _recorded_report_state(row: dict) -> TaskReportState:
+    if row.get("is_completed"):
+        return "done"
+    status = row.get("status")
+    return status if status in {"incomplete", "unknown"} else "unreported"
 
 
 @app.post("/api/day/{day}/report")
@@ -1357,15 +1377,42 @@ def api_report(day: str, body: TaskReport) -> dict:
     if not body.title.strip() or len(body.title) > 200:
         raise HTTPException(400, "title must contain between 1 and 200 characters")
     row = _materialize(day, body.title)
-    result = _sb().table("task_history").update({
-        "is_completed": body.state == "done",
-        "status": "completed" if body.state == "done" else body.state,
-        "completed_at": (row.get("completed_at") if row.get("is_completed") else datetime.now(timezone.utc).isoformat()) if body.state == "done" else None,
-    }).eq("id", row["id"]).execute().data or []
-    if not result:
+    client = _sb()
+    done = body.state == "done"
+    status = "completed" if done else body.state
+
+    def matches(record):
+        return (bool(record.get("is_completed")) == done and record.get("status") == status
+                and (done or record.get("completed_at") is None))
+
+    # A repeated outcome returns the existing row without touching its timestamp
+    # or firing the records revision trigger.
+    if matches(row):
+        return _annotate([row], _definitions(), day)[0]
+    stale = "This task changed on another device. Check its current status and try again."
+    if body.expected_state is not None and _recorded_report_state(row) != body.expected_state:
+        raise HTTPException(409, stale)
+
+    query = client.table("task_history").update({
+        "is_completed": done,
+        "status": status,
+        "completed_at": (row.get("completed_at") if row.get("is_completed") else datetime.now(timezone.utc).isoformat()) if done else None,
+    }).eq("id", row["id"])
+    # Guard the write as well as the initial read so simultaneous requests
+    # cannot both stamp a completion or overwrite a newer conflicting report.
+    for field in ("is_completed", "status", "completed_at"):
+        value = row.get(field)
+        query = query.filter(field, "is", "null") if value is None else query.eq(field, value)
+    result = query.execute().data or []
+    if result:
+        _cache_apply(result)
+        return _annotate(result, _definitions(), day)[0]
+    current = next((r for r in _day_rows(client, day) if r["id"] == row["id"]), None)
+    if current is None:
         raise HTTPException(404, "task record could not be updated")
-    _cache_apply(result)
-    return _annotate(result, _definitions(), day)[0]
+    if matches(current):
+        return _annotate([current], _definitions(), day)[0]
+    raise HTTPException(409, stale)
 
 
 class TaskOrderBody(BaseModel):

@@ -17,7 +17,7 @@ const base = process.env.STELLAR_TEST_URL || 'http://127.0.0.1:8000';
       { id: 4, title: 'Optional task', optional: true, is_completed: false }
     ].map(row => ({ day: d, list_title: 'Daily', optional: false, status: row.is_completed ? 'completed' : 'needsAction', deadline_at: d + 'T06:00:00Z', ...row }));
     let done = false, notes = 'Original description', resolved = false, failChecks = false, activeChecks = 0, maxChecks = 0, staleReads = 0;
-    let settingsName;
+    let settingsName, failPhoneChecks = false;
     const renames = [];
     const routeFor = context => context.route('**/api/**', async route => {
       const request = route.request(), url = new URL(request.url());
@@ -26,7 +26,7 @@ const base = process.env.STELLAR_TEST_URL || 'http://127.0.0.1:8000';
       if (url.pathname === '/api/changes') {
         activeChecks++; maxChecks = Math.max(maxChecks, activeChecks);
         await new Promise(resolve => setTimeout(resolve, 60)); activeChecks--;
-        if (failChecks) return route.fulfill({ status: 503, body: '{}' });
+        if (failChecks || failPhoneChecks && context === phone) return route.fulfill({ status: 503, body: '{}' });
         const etag = '"' + Object.values(versions).join(':') + '"';
         if (request.headers()['if-none-match'] === etag) return route.fulfill({ status: 304, headers: { ETag: etag } });
         return route.fulfill({ contentType: 'application/json', headers: { ETag: etag }, body: JSON.stringify(versions) });
@@ -74,6 +74,22 @@ const base = process.env.STELLAR_TEST_URL || 'http://127.0.0.1:8000';
     await mobile.locator('#tasks .task').filter({ hasText: 'Remote task' }).click();
     await mobile.waitForFunction(() => !document.querySelector('#tasks .task[data-syncing]'));
     await tick(); await page.waitForFunction(() => [...document.querySelectorAll('#tasks .task')].find(n => n.textContent.includes('Remote task')).classList.contains('done'));
+    const phoneTask = mobile.locator('#tasks .task').filter({ hasText: 'Remote task' });
+    failPhoneChecks = true;
+    await task.click();
+    await page.waitForFunction(() => !document.querySelector('#tasks .task[data-syncing]'));
+    assert.equal(await phoneTask.evaluate(el => el.classList.contains('done')), true);
+    await mobile.evaluate(() => {
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await mobile.waitForFunction(() => [...document.querySelectorAll('#tasks .task')].find(n => n.textContent.includes('Remote task'))?.classList.contains('done') === false);
+    assert.equal(calls.filter(call => call.context === 'phone' && call.path === '/api/day/' + day && call.search.includes('with_revisions=true')).length, 2,
+      'Startup and the two resume events produce one day read each, even when revision polling fails');
+    failPhoneChecks = false;
+    done = true; versions.records++; await tick();
+    await page.waitForFunction(() => [...document.querySelectorAll('#tasks .task')].find(n => n.textContent.includes('Remote task'))?.classList.contains('done') === true);
+
     const dataReads = () => calls.filter(call => call.context === 'desktop' && ['/api/day/' + day, '/api/pool', '/api/metrics', '/api/task_history'].includes(call.path)).length;
     await page.waitForTimeout(500); const before = dataReads();
     await tick(); await tick(); assert.equal(dataReads(), before, 'Unchanged revisions do not download task data');

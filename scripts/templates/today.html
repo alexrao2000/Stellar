@@ -439,7 +439,7 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
 
   <div id="board"></div>
 
-  <div id="status"></div>
+  <div id="status" role="status"></div>
   </section>
   <aside id="pool-pane" class="pool-pane" aria-label="Undated tasks" hidden>
     <div class="pool-pane-head"><h2>Constellations</h2><a href="/pool">Open full view ↗</a></div>
@@ -508,7 +508,7 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     try { localStorage.setItem(CACHE_READY, '1'); } catch (e) {}
   }
 
-  function acceptRecords(response, startup) {
+  function acceptRecords(response, startup, snapshot) {
     if (sessionEnded) throw new Error('Session ended.');
     if (response.status === 401 || response.status === 403) {
       window.top.stellarClearTaskCache?.();
@@ -516,9 +516,11 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     }
     if (!response.ok) return;
     rememberSession();
-    if (startup) {
-      try { startupVersions = JSON.parse(response.headers.get('X-Stellar-Revisions')); }
-      catch (e) { startupVersions = null; }
+    if (startup || snapshot) {
+      var versions = null;
+      try { versions = JSON.parse(response.headers.get('X-Stellar-Revisions')); } catch (e) {}
+      if (startup) startupVersions = versions;
+      if (snapshot) snapshot.versions = versions;
     }
   }
 
@@ -608,14 +610,14 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     requestAnimationFrame(function () { setTimeout(callback, 0); });
   }
 
-  function fetchDay(day, forceFresh, startup) {
+  function fetchDay(day, forceFresh, startup, snapshot) {
     var orderAtStart = orderVersion, epochAtStart = writeEpoch;
     var key = day + ':' + epochAtStart;
     if (!forceFresh && pending[key]) return pending[key];
     var version = ++readVersion;
-    var request = fetch('/api/day/' + day + '?fresh=true' + (startup ? '&with_revisions=true' : ''), { cache: 'no-store' })
+    var request = fetch('/api/day/' + day + '?fresh=true' + (startup || snapshot ? '&with_revisions=true' : ''), { cache: 'no-store', signal: snapshot?.signal })
       .then(function (r) {
-        acceptRecords(r, startup);
+        acceptRecords(r, startup, snapshot);
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       })
@@ -802,6 +804,7 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
         setTimeout(function () { revalidate(true); }, 0);
       }
       window.StellarSync?.retry();
+      if (foregroundNeeded) setTimeout(refreshForeground, 0);
     };
     var opts = { method: 'POST' };
     if (body !== undefined) {
@@ -811,7 +814,9 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     return fetch(url, opts).then(function (res) {
       if (res.ok) return res.json();
       return res.json().catch(function () { return {}; }).then(function (j) {
-        throw new Error(j.detail || ('HTTP ' + res.status));
+        var error = new Error(j.detail || ('HTTP ' + res.status));
+        error.status = res.status;
+        throw error;
       });
     }).then(
       function (v) { settled(); if (window.stellarRecordsChanged) window.stellarRecordsChanged(); if (VIEW === 'day' && CACHE[DAY]) requestAnimationFrame(function () { showDayCompletion(CACHE[DAY]); }); return v; },
@@ -927,8 +932,15 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     host.title = count.complete ? 'All required tasks completed' : remaining + ' required task' + (remaining === 1 ? '' : 's') + ' remaining';
   }
 
-  function saveReport(row, state) {
-    return post('/api/day/' + row.day + '/report', { title: row.title, state: state });
+  function saveReport(row, state, expected) {
+    return post('/api/day/' + row.day + '/report', { title: row.title, state: state, expected_state: expected })
+      .catch(function (error) {
+        if (error.status === 409) {
+          recordsDirty = true;
+          setTimeout(function () { revalidate(true); }, 0);
+        }
+        throw error;
+      });
   }
 
   function bindFieldReport(button, getRow, refresh, activate) {
@@ -936,8 +948,9 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
       var row = getRow();
       if (!row) return;
       var previous = { is_completed: row.is_completed, status: row.status, completed_at: row.completed_at };
+      var expected = StellarReports.recordedState(row) || 'unreported';
       StellarReports.apply(row, next); refresh(); button.disabled = true;
-      saveReport(row, next).then(function (updated) { Object.assign(row, updated); storeMini(row); })
+      saveReport(row, next, expected).then(function (updated) { Object.assign(row, updated); storeMini(row); })
         .catch(function (error) { Object.assign(row, previous); say(error.message, true); })
         .finally(function () { button.disabled = !writable(row.day) || row.day > todayNow(); refresh(); if (CACHE[DAY]) showDayCompletion(CACHE[DAY]); });
     }, activate);
@@ -1039,7 +1052,7 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
         b.dataset.syncing = '1';
         /* A scheduled task has no row, and so no id, until something is
            recorded: address it by day and title, and the server makes it. */
-        saveReport(r, sent)
+        saveReport(r, sent, previous)
           .then(function (updated) {
             if (updated && updated.weight_lbs !== undefined) r.weight_lbs = updated.weight_lbs;
             if (updated && 'completed_at' in updated) r.completed_at = updated.completed_at;
@@ -1473,28 +1486,37 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
       Array.from(document.querySelectorAll('#board .mini input')).some(function (el) { return el.value !== el.defaultValue; }) ||
       ['weight', 'wake'].some(function (id) { var el = document.getElementById(id); return el === document.activeElement && el.value !== (saved[id] || ''); });
   }
-  function revalidate(force) {
+  function revalidate(force, snapshot) {
     if (!window.stellarPageActive() || editingRecords() || !force && !recordsDirty && Date.now() - lastChecked < 15000) return Promise.resolve(false);
     var forceFresh = force || recordsDirty;
     lastChecked = Date.now(); recordsDirty = false;
     if (VIEW !== 'day') {
       var r = rangeOf(VIEW, DAY);
-      return loadRange(daysIn(r[0], r[1]), true, forceFresh);
+      return loadRange(daysIn(r[0], r[1]), true, forceFresh, false, snapshot);
     }
     var day = DAY, epoch = writeEpoch;
     var before = CACHE[day] ? JSON.stringify(CACHE[day]) : null;
     var beforeOrder = ORDER;
-    return fetchDay(day, forceFresh).then(function (rows) {
+    return fetchDay(day, forceFresh, false, snapshot).then(function (rows) {
       if (VIEW !== 'day' || DAY !== day || epoch !== writeEpoch || editingRecords()) return false;
       if (ORDER !== beforeOrder || JSON.stringify(rows) !== before) render(rows);
       return true;
     }).catch(function () { recordsDirty = true; return false; });
   }
-  var initialVersionsPending = true;
-  window.StellarSync?.subscribe(['records', 'definitions'], function (observed) {
+  var initialVersionsPending = true, foregroundRead = null;
+  function onCurrentView(snapshot) {
+    return snapshot?.sequence === rangeSeq && snapshot.day === DAY;
+  }
+  window.StellarSync?.subscribe(['records', 'definitions'], async function (observed) {
+    var foreground = foregroundRead;
+    if (onCurrentView(foreground) && await foreground.promise &&
+        onCurrentView(foreground) && ['records', 'definitions'].every(function (scope) {
+          var version = foreground.versions?.[scope];
+          return /^\d+$/.test(version) && BigInt(version) >= BigInt(observed[scope]);
+        })) return true;
     if (initialVersionsPending) {
       initialVersionsPending = false;
-      if (startupApplied && rangeSeq === startupSequence && DAY === startupDay && !recordsDirty && startupVersions && ['records', 'definitions'].every(function (scope) {
+      if (!foreground && startupApplied && rangeSeq === startupSequence && DAY === startupDay && !recordsDirty && startupVersions && ['records', 'definitions'].every(function (scope) {
         return startupVersions[scope] === observed[scope];
       })) return true;
     }
@@ -1624,15 +1646,15 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     return changed.length > 0;
   }
 
-  function readRange(start, end, background, forceFresh, startup) {
+  function readRange(start, end, background, forceFresh, startup, snapshot) {
     var pending = !forceFresh && rangeReads.find(function (read) {
       return read.epoch === writeEpoch && read.start <= start && read.end >= end;
     });
     if (pending) return pending;
     var read = { start: start, end: end, epoch: writeEpoch, version: ++readVersion, order: orderVersion };
-    read.promise = fetch('/api/range?start=' + start + '&end=' + end + (startup ? '&with_revisions=true' : ''), { cache: 'no-store', priority: background ? 'low' : 'high' })
+    read.promise = fetch('/api/range?start=' + start + '&end=' + end + (startup || snapshot ? '&with_revisions=true' : ''), { cache: 'no-store', priority: background && !snapshot ? 'low' : 'high', signal: snapshot?.signal })
       .then(function (res) {
-        acceptRecords(res, startup);
+        acceptRecords(res, startup, snapshot);
         return res.json().then(function (j) {
           if (!res.ok) throw new Error(j.detail || ('HTTP ' + res.status));
           return j;
@@ -1660,12 +1682,12 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     });
   }
 
-  function loadRange(days, background, forceFresh, startup) {
-    var seq = rangeSeq, read = readRange(days[0], days.at(-1), background || !!SHOWN, forceFresh, startup);
+  function loadRange(days, background, forceFresh, startup, snapshot) {
+    var seq = rangeSeq, read = readRange(days[0], days.at(-1), background || !!SHOWN, forceFresh, startup, snapshot);
     return read.promise
       .then(function (data) {
         if (seq !== rangeSeq) return false;
-        if (!SHOWN && read.epoch !== writeEpoch && !editingRecords()) return loadRange(days, background, forceFresh);
+        if (!SHOWN && read.epoch !== writeEpoch && !editingRecords()) return loadRange(days, background, forceFresh, false, snapshot);
         if (read.epoch !== writeEpoch || editingRecords()) { recordsDirty = true; return false; }
         var beforeOrder = ORDER, changed = cacheRange(days, data.days, read.version);
         if (Array.isArray(data.order)) learnOrder(data.order, read.version, read.order);
@@ -1886,9 +1908,10 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     paintMini(b, r);
     StellarReports.bind(b, r, function (next) {
         var previous = { is_completed: r.is_completed, status: r.status, completed_at: r.completed_at };
+        var expected = StellarReports.recordedState(r) || 'unreported';
         StellarReports.apply(r, next); paintMini(b, r); if (onUpdate) onUpdate();
         b.disabled = true;
-        saveReport(r, next).then(function (updated) {
+        saveReport(r, next, expected).then(function (updated) {
           Object.assign(r, updated); storeMini(r);
           say(r.title + ' · ' + StellarReports.labels[next]);
         }).catch(function (error) { Object.assign(r, previous); say(error.message, true); })
@@ -1975,11 +1998,50 @@ html body .wake-editor [role=alert] { margin: 10px 0 0; color: var(--bad); }
     go(VIEW, wasOnToday ? t : DAY, { replace: true });
     return true;
   }
-  function resumeSpace() { if (window.stellarPageActive() && !rollover()) legacyRefresh(); }
+  var foregroundNeeded = false;
+  function refreshForeground() {
+    if (!foregroundNeeded || !window.stellarPageActive() || !navigator.onLine || editingRecords()) return;
+    var now = Date.now();
+    if (onCurrentView(foregroundRead) && (foregroundRead.pending || now - foregroundRead.started < 500)) {
+      foregroundNeeded = false;
+      return;
+    }
+    foregroundNeeded = false;
+    var controller = new AbortController();
+    var snapshot = { sequence: rangeSeq, day: DAY, started: now, pending: true, signal: controller.signal };
+    var timeout = setTimeout(function () { controller.abort(); }, 8000);
+    foregroundRead = snapshot;
+    snapshot.promise = revalidate(true, snapshot).then(function (applied) {
+      if (!applied && recordsDirty && onCurrentView(snapshot) && !editingRecords() && navigator.onLine) {
+        var status = document.getElementById('status');
+        if (!status.textContent || status.textContent === 'Checking for updates…') say('Showing saved tasks. Could not check for updates.', true);
+      }
+      return applied;
+    }).finally(function () {
+      snapshot.pending = false;
+      clearTimeout(indicator); clearTimeout(timeout);
+      if (foregroundRead !== snapshot || !onCurrentView(snapshot)) return;
+      var status = document.getElementById('status');
+      if (status.textContent === 'Checking for updates…' ||
+          !recordsDirty && status.textContent === 'Showing saved tasks. Could not check for updates.') say('');
+    });
+    var indicator = setTimeout(function () {
+      if (onCurrentView(snapshot) && !document.getElementById('status').textContent) say('Checking for updates…');
+    }, 350);
+  }
+  function resumeSpace(event) {
+    if (!window.stellarPageActive() || rollover()) return;
+    if (!startupApplied && startupSequence === rangeSeq && !recordsDirty) return;
+    if (event.type === 'pageshow' && !event.persisted && Date.now() - lastChecked < 500) return;
+    foregroundNeeded = true;
+    refreshForeground();
+  }
   document.addEventListener('visibilitychange', resumeSpace);
   window.addEventListener('focus', resumeSpace);
+  window.addEventListener('online', resumeSpace);
   window.addEventListener('pageshow', resumeSpace);
   window.addEventListener('stellar:visibility', resumeSpace);
+  document.addEventListener('focusout', function () { if (foregroundNeeded) setTimeout(refreshForeground, 0); });
   setInterval(rollover, 60000);
 
   var weatherTrigger = document.getElementById('weather-open');

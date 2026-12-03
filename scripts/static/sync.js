@@ -83,7 +83,7 @@
     };
     window.StellarSync = { get managed() { return versions !== null; }, get revisions() { return versions; }, _register: register, startAfter,
       subscribe(domains, refresh) { return register(window, domains, refresh); }, check, retry };
-    const wake = () => { delay = 10000; if (!busy) check(); retry(); };
+    const wake = () => { delay = 10000; check(); retry(); };
     window.addEventListener('focus', wake);
     window.addEventListener('online', wake);
     window.addEventListener('stellar:section', wake);

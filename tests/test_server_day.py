@@ -450,6 +450,7 @@ class FakeDB:
         self.tables = {"recurring_tasks": [dict(d) for d in defs],
                        "task_history": [dict(r) for r in rows]}
         self.ids = itertools.count(1000)
+        self.updates = []
 
     def table(self, name):
         return _FakeQuery(self, name)
@@ -476,6 +477,9 @@ class _FakeQuery:
         self.preds.append(lambda r: str(r.get(col)) < str(val)); return self
 
     def filter(self, col, op, val):
+        if op == "is" and val == "null":
+            self.preds.append(lambda r: r.get(col) is None)
+            return self
         ops = {"gte": lambda a, b: a >= b, "gt": lambda a, b: a > b,
                "lte": lambda a, b: a <= b, "lt": lambda a, b: a < b}
         self.preds.append(lambda r: ops[op](str(r.get(col)), str(val))); return self
@@ -494,6 +498,7 @@ class _FakeQuery:
             new.setdefault("ends_on", None)
             rows.append(new); data = [dict(new)]
         elif self.op == "update":
+            self.db.updates.append((self.name, self.payload))
             for r in hit: r.update(self.payload)
             data = [dict(r) for r in hit]
         else:
@@ -855,6 +860,30 @@ def test_mandatory_deadlines_and_optional_defaults_are_separate():
 
 def test_reporting_done_again_keeps_the_original_completion_time(db):
     when = "2026-10-12T18:30:00+00:00"
-    db([_task(1, "Run")], [{"id": 3, "day": "2026-10-12", "title": "Run", "list_title": "Daily", "is_completed": True, "status": "completed", "completed_at": when}])
-    result = server.api_report("2026-10-12", server.TaskReport(title="Run", state="done"))
+    fake = db([_task(1, "Run")], [{"id": 3, "day": "2026-10-12", "title": "Run", "list_title": "Daily", "is_completed": True, "status": "completed", "completed_at": when}])
+    result = server.api_report("2026-10-12", server.TaskReport(title="Run", state="done", expected_state="unreported"))
     assert result["completed_at"] == when
+    assert fake.updates == []
+
+    with pytest.raises(HTTPException) as failure:
+        server.api_report("2026-10-12", server.TaskReport(title="Run", state="unknown", expected_state="unreported"))
+    assert failure.value.status_code == 409
+    assert fake.updates == []
+
+
+def test_concurrent_completion_returns_the_first_device_timestamp(db, monkeypatch):
+    when = "2026-10-12T18:30:00+00:00"
+    day = "2026-10-12"
+    fake = db([_task(1, "Run")], [{"id": 3, "day": day, "title": "Run", "list_title": "Daily",
+                                 "is_completed": False, "status": "needsAction", "completed_at": None}])
+    execute = _FakeQuery.execute
+
+    def complete_on_desktop(query):
+        if query.name == "task_history" and query.op == "update":
+            fake.tables["task_history"][0].update(is_completed=True, status="completed", completed_at=when)
+        return execute(query)
+
+    monkeypatch.setattr(_FakeQuery, "execute", complete_on_desktop)
+    result = server.api_report(day, server.TaskReport(title="Run", state="done", expected_state="unreported"))
+    assert result["completed_at"] == when
+    assert fake.tables["task_history"][0]["completed_at"] == when
