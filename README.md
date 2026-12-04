@@ -1,6 +1,6 @@
 # Stellar
 
-Stellar brings daily tasks, undated ideas, metrics, weather, and a calendar into one
+Stellar brings daily tasks, undated ideas, metrics, weather, a calendar, and chat into one
 workspace. Check in from a desktop browser or install it on your phone.
 
 ## Screenshots
@@ -37,6 +37,15 @@ to the past 365 days, with year choices and **Keep period** for comparisons.
 
 ![Metrics showing synthetic weight records](docs/screenshots/metrics-desktop.png)
 
+### Chat
+
+Ask about your daily tasks, calendar, metrics, or stars. Chat can prepare a new
+daily task, record an outcome, or reserve a slot on Stellar’s calendar. Review
+each proposal and choose **Apply change** to save it. The chat button at the
+bottom of other views opens the same conversations in a smaller window.
+
+![Stellar Chat with a proposed daily task awaiting approval](docs/screenshots/chat-desktop.png)
+
 ### On a phone
 
 <table>
@@ -48,7 +57,8 @@ to the past 365 days, with year choices and **Keep period** for comparisons.
   </tr>
 </table>
 
-The installation screenshot shows the app’s own install dialog.
+The phone screenshots use an iPhone-size browser viewport. The install dialog
+shows Stellar’s actual Home Screen icon.
 
 ## Using the app
 
@@ -56,6 +66,7 @@ The installation screenshot shows the app’s own install dialog.
 | --- | --- |
 | `/` or `/today` | Space, daily check-in, range views, and Constellations |
 | `/calendar` | Timed events and task planning in Day or Week view |
+| `/chat` | Conversations, account questions, and task proposals |
 | `/metrics` | Overview, Weight, Wake, and individual task charts |
 | `/data` | Activity records |
 | `/pool` | Constellations star map and list |
@@ -136,6 +147,11 @@ For an exposed deployment, create a user in Supabase Auth and set
 `SUPABASE_PUBLISHABLE_KEY` and `AUTH_ALLOWED_EMAIL`. Apply
 [the authentication lockdown](sql/auth_lockdown.sql). The app uses HTTP-only
 session cookies. Production Vercel deployments require authentication.
+
+Chat sends recent conversation messages and relevant account details to the AI
+provider to answer a question. Conversation history stays in the current browser.
+Vercel can authenticate Chat to AI Gateway with project OIDC. For local use, set
+`AI_GATEWAY_API_KEY` or run with a Vercel development OIDC token.
 
 ## Optional Google Tasks import
 

@@ -1,0 +1,25 @@
+<title>Chat · Stellar</title>
+<main class="wrap stellar-chat" aria-label="Stellar Chat">
+  <header class="chat-heading">
+    <div><h1>Chat</h1><p>Ask about Stellar or plan your tasks.</p></div>
+    <button class="chat-button" id="chat-new" type="button">＋ New chat</button>
+  </header>
+  <div class="chat-layout">
+    <aside class="chat-history" aria-label="Conversations">
+      <h2>Conversations</h2>
+      <div id="chat-threads"></div>
+      <label class="chat-thread-picker">Conversation<select id="chat-thread-picker"></select></label>
+    </aside>
+    <section class="chat-conversation" aria-label="Conversation">
+      <div id="chat-messages" class="chat-messages" role="log" aria-live="polite" aria-label="Messages"></div>
+      <form id="chat-form" class="chat-form">
+        <label class="chat-sr" for="chat-input">Message</label>
+        <textarea id="chat-input" class="chat-input" name="message" rows="2" maxlength="3000" placeholder="Message Stellar…" required></textarea>
+        <button class="chat-button chat-send" type="submit">Send</button>
+      </form>
+      <p id="chat-status" class="chat-status" role="status"></p>
+    </section>
+  </div>
+</main>
+<script id="chat-boot" type="application/json">__BOOTSTRAP__</script>
+<script src="/app-assets/chat.js?v=1" defer></script>

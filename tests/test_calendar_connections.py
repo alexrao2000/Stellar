@@ -68,6 +68,11 @@ def test_authorization_suggests_read_only_and_uses_bound_pkce(setup, provider, s
     assert result.status_code == 200
     params = parse_qs(urlsplit(result.json()['url']).query)
     assert scope in params['scope'][0].split()
+    assert 'select_account' in params['prompt'][0].split()
+    if provider == 'google':
+        assert 'consent' in params['prompt'][0].split()
+        assert 'login_hint' not in params
+        assert 'https://www.googleapis.com/auth/calendar.events' not in params['scope'][0].split()
     assert params['code_challenge_method'] == ['S256'] and len(params['code_challenge'][0]) >= 43
     assert 'httponly' in result.headers['set-cookie'].lower()
     state = connections.unseal(client.cookies.get(connections.COOKIE), ttl=600)
@@ -108,6 +113,47 @@ def test_connections_never_expose_credentials_and_cannot_cross_owners(setup):
     assert result.status_code == 200 and mine['mode'] == 'read' and mine['write_calendar_id'] is None
     assert client.delete('/api/calendar/connections/' + mine['id']).status_code == 200
     assert db.rows['calendar_connections'] == [other]
+
+
+
+def test_external_event_cache_and_oauth_state_are_scoped_to_stellar_account(setup, monkeypatch):
+    client, db = setup
+    alice = row(db, owner='alice')
+    bob = row(db, owner='bob')
+    monkeypatch.setenv('AUTH_ENABLED', 'true')
+    monkeypatch.setenv('AUTH_ALLOWED_EMAIL', 'demo@example.test')
+    monkeypatch.setenv('SUPABASE_URL', 'https://demo.supabase.co')
+    monkeypatch.setenv('SUPABASE_PUBLISHABLE_KEY', 'demo-publishable')
+    monkeypatch.setattr(server, '_allowed', lambda *_args: True)
+
+    async def verify(_url, _key, access):
+        assert access in {'alice', 'bob'}
+        return SimpleNamespace(id=access, email=access + '@example.test')
+
+    monkeypatch.setattr(server.web_auth, 'verify', verify)
+    reads = []
+
+    def events_for(value, *args):
+        reads.append(value['id'])
+        return [{'id': value['id'], 'title': 'Private appointment'}]
+
+    monkeypatch.setattr(connections, '_read_connection', events_for)
+    url = '/api/calendar/external-events?start=2026-11-24&end=2026-11-25'
+    for identity, account in [('alice', alice), ('bob', bob), ('alice', alice), ('bob', bob)]:
+        client.cookies.set(server.ACCESS_COOKIE, identity)
+        data = client.get(url).json()
+        assert [event['id'] for event in data['events']] == [account['id']]
+        assert [link['id'] for link in data['connections']] == [account['id']]
+    assert reads == [alice['id'], bob['id']], 'Each account has an independent warm cache'
+
+    client.cookies.set(server.ACCESS_COOKIE, 'alice')
+    prepared = client.post('/api/calendar/connect/google', json={}, headers={'Origin': 'https://app.example'})
+    state = parse_qs(urlsplit(prepared.json()['url']).query)['state'][0]
+    client.cookies.set(server.ACCESS_COOKIE, 'bob')
+    monkeypatch.setattr(connections, '_oauth', lambda *args, **kwargs: pytest.fail('Another user reached token exchange'))
+    rejected = client.get('/api/calendar/oauth/google/callback?code=unused&state=' + state)
+    assert rejected.status_code == 400
+    assert db.rows['calendar_connections'] == [alice, bob]
 
 
 def test_provider_pagination_refuses_a_foreign_host_before_sending_tokens(monkeypatch):

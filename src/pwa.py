@@ -45,6 +45,9 @@ ASSET_TYPES = {
     "navigation.css": "text/css",
     "metrics.js": "text/javascript",
     "app.js": "text/javascript",
+    "chat.js": "text/javascript",
+    "chat.css": "text/css",
+    "chat-launcher.js": "text/javascript",
     "notifications.js": "text/javascript",
     "notifications.css": "text/css",
     "icon-192.png": "image/png",
@@ -76,10 +79,10 @@ HEAD = """<meta charset="utf-8">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/favicon.svg?v=stellar-1" type="image/svg+xml">
 <link rel="apple-touch-icon" sizes="180x180" href="/app-assets/stellar-apple-touch-icon.png?v=2">
-<script src="/app-assets/navigation.js?v=7"></script>
-<script src="/app-assets/sections.js?v=4"></script>
+<script src="/app-assets/navigation.js?v=8"></script>
+<script src="/app-assets/sections.js?v=5"></script>
 <link rel="stylesheet" href="/app-assets/sections.css?v=2">
-<script src="/app-assets/sync.js?v=5"></script>
+<script src="/app-assets/sync.js?v=6"></script>
 <script src="/app-assets/reports.js?v=10"></script>
 <link rel="stylesheet" href="/app-assets/reports.css?v=13">
 <link rel="stylesheet" href="/app-assets/app.css?v=8">
@@ -88,7 +91,9 @@ HEAD = """<meta charset="utf-8">
 <link rel="stylesheet" href="/app-assets/navigation.css?v=8">
 <link rel="stylesheet" href="/app-assets/space-theme.css?v=2">
 <script src="/app-assets/workspace.js?v=15" defer></script>
-<script src="/app-assets/app.js?v=13" defer></script>"""
+<script src="/app-assets/app.js?v=13" defer></script>
+<link rel="stylesheet" href="/app-assets/chat.css?v=1">
+<script src="/app-assets/chat-launcher.js?v=1" defer></script>"""
 
 RANGE_ASSETS = ("/app-assets/ranges.css?v=10", "/app-assets/ranges.js?v=10")
 SPACE_ASSETS = [*re.findall(r'(?:src|href)="(/app-assets/[^"]+)"', HEAD), *RANGE_ASSETS,

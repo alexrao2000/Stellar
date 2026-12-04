@@ -19,6 +19,26 @@ Private subscription links work with providers that expose HTTPS `.ics` feeds.
 Subscriptions support expanded recurring events and remain read-only. High-frequency
 recurrences, oversized feeds and private-network addresses are rejected.
 
+## Google accounts and Stellar accounts
+
+Each deployment uses one web OAuth client for Stellar itself. Any Google account
+eligible under that client's Google Cloud audience and organization policy can
+authorize its own calendars. The Google account can differ from the address used
+to sign in to Stellar. Google asks which account to use during authorization.
+
+Calendar connections, their encrypted grants, provider-event caches, and saved
+planning rules are scoped to the signed-in Stellar user ID. The hosted app admits
+one Stellar login through `AUTH_ALLOWED_EMAIL`. Keep that restriction in place
+until the shared data has been migrated and verified.
+
+To prepare a multi-user rollout, assign ownership to existing Stellar events,
+task definitions and records, Constellations, and notification data using a
+verified owner. Scope their reads, writes, caches, revision counters, uniqueness
+constraints, booking conflict checks, and scheduled jobs to the same owner.
+Back up and restore-test the database before backfilling ownership. Exercise
+two separate sessions against the same event and task IDs before enabling a
+second login. Calendar OAuth credentials can stay shared across that rollout.
+
 ## App configuration
 
 Before migrating, export database roles, schema and data to a private directory

@@ -183,7 +183,7 @@ def authorize(provider: str, body: Authorization, request: Request, response: Re
     callback = _origin(request) + '/api/calendar/oauth/' + provider + '/callback'
     verifier = secrets.token_urlsafe(48)
     with _oauth(provider, scope=scopes, redirect_uri=callback, code_challenge_method='S256') as client:
-        extra = {'access_type': 'offline', 'prompt': 'consent'} if provider == 'google' else {'prompt': 'select_account'}
+        extra = {'access_type': 'offline', 'prompt': 'select_account consent'} if provider == 'google' else {'prompt': 'select_account'}
         url, state = client.create_authorization_url(providers.PROVIDERS[provider]['authorize'], code_verifier=verifier, **extra)
     value = {'owner': user, 'provider': provider, 'mode': mode, 'state': state, 'verifier': verifier,
              'connection_id': str(body.connection_id) if body.connection_id else None, 'redirect': callback}

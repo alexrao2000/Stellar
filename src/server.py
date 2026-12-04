@@ -40,7 +40,7 @@ from .pwa import ASSETS, INSTALL_BUTTON, PUBLIC_PATHS as PWA_PUBLIC_PATHS, RANGE
 from .postgrest import PostgrestError
 from .read import read_rows
 from .web_auth import AuthError, AuthSession, web_auth
-from . import calendar_connections, calendar_schedule, reminders, task_planning, weather
+from . import calendar_connections, calendar_schedule, chat, reminders, task_planning, weather
 
 log = logging.getLogger("cal-task-sync")
 
@@ -79,6 +79,7 @@ app.include_router(weather.router)
 app.include_router(calendar_schedule.router)
 app.include_router(calendar_connections.router)
 app.include_router(task_planning.router)
+app.include_router(chat.router)
 
 
 @app.exception_handler(PostgrestError)
@@ -389,6 +390,7 @@ def favicon() -> Response:
 NAV_ITEMS = (
     ("/", "Space"),
     ("/calendar", "Calendar"),
+    ("/chat", "Chat"),
     ("/metrics", "Metrics"),
     ("/data", "Activity"),
     ("/pool", "Constellations"),
@@ -553,6 +555,7 @@ def _nav_icon(name: str) -> str:
     shapes = {
         "/": '<path d="M11 3c1.2 5 2.5 6.3 7.5 7.5-5 1.2-6.3 2.5-7.5 7.5-1.2-5-2.5-6.3-7.5-7.5C8.5 9.3 9.8 8 11 3Z"/><path d="M20 4v4m-2-2h4M19 18v3m-1.5-1.5h3"/>',
         "/metrics": '<path d="M4 4v16h16M9 15v-4M14 15V6M19 15V9"/>',
+        "/chat": '<path d="M20 16a2 2 0 0 1-2 2H9l-5 3V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2Z"/><path d="M8 10h8m-8 4h5"/>',
         "/calendar": '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-9 2c.7 2.3 1.7 3.3 4 4-2.3.7-3.3 1.7-4 4-.7-2.3-1.7-3.3-4-4 2.3-.7 3.3-1.7 4-4Z"/>',
         "/data": '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
         "/pool": '<path d="M12 3c1.5 6 3 7.5 9 9-6 1.5-7.5 3-9 9-1.5-6-3-7.5-9-9 6-1.5 7.5-3 9-9Z"/>',
@@ -2070,6 +2073,13 @@ def page_calendar(day: str | None = None, view: str | None = None, tab_frame: bo
         raise HTTPException(400, "Choose the day or week calendar")
     return _render("schedule.html", {"day": day, "view": view, "tz": calendar_schedule.calendar_timezone(),
                                      "mode": "inline", "tab_frame": tab_frame}, active="/calendar")
+
+
+@app.get("/chat", response_class=HTMLResponse)
+def page_chat(request: Request, tab_frame: bool = False, mini: bool = False) -> HTMLResponse:
+    html = _render("chat.html", {"scope": chat.storage_scope(request), "mode": "inline", "tab_frame": tab_frame or mini,
+                                "mini": mini, "tz": str(_app_tz())}, active="/chat")
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
 def _calendar_versions() -> dict:

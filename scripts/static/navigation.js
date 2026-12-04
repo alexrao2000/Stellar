@@ -11,7 +11,7 @@
     try {
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const key = localStorage.key(i);
-        if (key?.startsWith('td:') || ['task-order', 'stellar:space-cache-ready'].includes(key)) localStorage.removeItem(key);
+        if ((key?.startsWith('td:') || key?.startsWith('stellar:chat:')) || ['task-order', 'stellar:space-cache-ready'].includes(key)) localStorage.removeItem(key);
       }
     } catch {}
   };
@@ -19,7 +19,7 @@
     if (event.target.matches('form.signout')) window.stellarClearTaskCache();
   }, true);
   if (location.pathname === '/login') window.stellarClearTaskCache();
-  const allowed = new Set(['/', '/today', '/calendar', '/metrics', '/data', '/pool', '/tasks', '/docs', '/weight', '/wake', '/consistency']);
+  const allowed = new Set(['/', '/today', '/calendar', '/chat', '/metrics', '/data', '/pool', '/tasks', '/docs', '/weight', '/wake', '/consistency']);
   const safe = raw => {
     if (!raw || raw.length > 2400) return null;
     try { const u = new URL(raw, location.origin); return u.origin === location.origin && allowed.has(u.pathname) && !u.searchParams.has('embedded') ? u.pathname + u.search + u.hash : null; } catch { return null; }
