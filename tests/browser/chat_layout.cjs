@@ -114,6 +114,19 @@ async function check(engine, mobile) {
     await composer.blur();
     await snap('conversation');
 
+    if (mobile) await page.locator('.chat-history-menu summary').click();
+    const history = page.locator(mobile ? '.chat-history-panel' : '.chat-history');
+    const fill = node => getComputedStyle(node).backgroundColor;
+    assert.equal(await history.evaluate(fill), 'rgba(0, 0, 0, 0)');
+    assert.equal(await history.locator('.chat-threads').evaluate(fill), 'rgba(0, 0, 0, 0)');
+    for (const selector of ['h2', 'header button', '.chat-thread[aria-current]']) {
+      assert.notEqual(await history.locator(selector).evaluate(fill), 'rgba(0, 0, 0, 0)', selector);
+    }
+    if (mobile) {
+      await snap('history');
+      await page.locator('.chat-history-menu summary').click();
+    }
+
     failNext = true;
     await composer.fill('What time should I start?');
     await send.click();

@@ -92,7 +92,7 @@ HEAD = """<meta charset="utf-8">
 <link rel="stylesheet" href="/app-assets/space-theme.css?v=2">
 <script src="/app-assets/workspace.js?v=15" defer></script>
 <script src="/app-assets/app.js?v=13" defer></script>
-<link rel="stylesheet" href="/app-assets/chat.css?v=2">
+<link rel="stylesheet" href="/app-assets/chat.css?v=3">
 <script src="/app-assets/chat-launcher.js?v=1" defer></script>"""
 
 RANGE_ASSETS = ("/app-assets/ranges.css?v=10", "/app-assets/ranges.js?v=10")

@@ -58,7 +58,7 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
   background: var(--chat-raised); color: var(--chat-text); font: inherit; font-weight: 600;
   line-height: 1.25; text-decoration: none; cursor: pointer;
 }
-.chat-button:hover, .chat-thread:hover, .chat-thread[aria-current], .chat-history-menu[open] summary {
+.chat-button:hover, .chat-history-menu[open] summary {
   background: #313f59;
 }
 .chat-button:disabled { cursor: default; opacity: .5; }
@@ -71,36 +71,38 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
 .chat-form .chat-send:hover { background: #f2edff; }
 
 .chat-history, .chat-history-panel {
-  padding: 8px; border: 1px solid var(--chat-line); border-radius: 16px; background: var(--chat-surface);
+  --chat-history-fill: #101827de;
+  --chat-history-highlight: #293750f5;
+  background: transparent;
 }
 .chat-history {
-  --chat-text: var(--ink);
-  --chat-line: var(--rule);
-  --chat-surface: var(--surface);
   min-inline-size: 0; min-block-size: 0; padding: 16px 8px 12px;
   display: flex; flex-direction: column; overflow: hidden;
-  border-width: 0 1px 0 0; border-radius: 0;
-  color: var(--chat-text); color-scheme: inherit;
+  border-inline-end: 1px solid var(--chat-line);
 }
-.chat-history :is(.chat-thread:hover, .chat-thread[aria-current], header button:hover) { background: var(--accent-soft); }
 :is(.chat-history, .chat-history-panel) header {
-  display: flex; align-items: center; justify-content: space-between; gap: 4px; padding-inline-start: 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-inline: 4px;
 }
-:is(.chat-history, .chat-history-panel) h2 { margin: 0; font-size: .84rem; font-weight: 600; }
-:is(.chat-history, .chat-history-panel) header button { border-color: transparent; background: transparent; }
+:is(.chat-history, .chat-history-panel) h2 {
+  margin: 0; padding: 6px 8px; border-radius: 8px;
+  background: var(--chat-history-fill); font-size: .84rem; font-weight: 600;
+}
+:is(.chat-history, .chat-history-panel) header button { background: var(--chat-history-fill); }
 .chat-threads { display: flex; flex-direction: column; gap: 4px; padding: 4px; overflow: auto; }
 .chat-thread {
-  flex: none; background: transparent; border-color: transparent;
+  flex: none; background: var(--chat-history-fill);
   text-align: start; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.chat-thread[aria-current] { border-color: var(--chat-line); font-weight: 650; }
+:is(.chat-history, .chat-history-panel) :is(.chat-thread:hover, .chat-thread[aria-current], header button:hover) {
+  background: var(--chat-history-highlight);
+}
+.chat-thread[aria-current] { border-color: #c5d4f3a3; font-weight: 650; }
 .chat-history-menu { flex: none; }
 .chat-history-menu summary { list-style: none; }
 .chat-history-menu summary::-webkit-details-marker { display: none; }
 .chat-history-panel {
   position: absolute; inset-inline-start: 0; inset-block-end: calc(100% + 8px);
   z-index: 2; box-sizing: border-box; inline-size: min(100%, 300px);
-  box-shadow: 0 8px 28px #02051180;
 }
 .chat-history-panel .chat-threads { max-block-size: min(50dvh, 260px); }
 
@@ -168,7 +170,6 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
 .chat-launcher:hover { background: #39506e; }
 .chat-launcher:focus-visible, .chat-drawer :is(button, a):focus-visible,
 .stellar-chat :is(button, summary, textarea):focus-visible { outline: 2px solid #e4dcff; outline-offset: 2px; }
-.chat-history button:focus-visible { outline-color: var(--ink); }
 .chat-drawer {
   --chat-drawer-inset: max(env(safe-area-inset-bottom), var(--keyboard-inset, 0px));
   position: fixed; inset: auto max(12px, env(safe-area-inset-right)) max(12px, var(--chat-drawer-inset)) auto;
