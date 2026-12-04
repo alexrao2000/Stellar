@@ -37,15 +37,6 @@ to the past 365 days, with year choices and **Keep period** for comparisons.
 
 ![Metrics showing synthetic weight records](docs/screenshots/metrics-desktop.png)
 
-### Chat
-
-Ask about your daily tasks, calendar, metrics, or stars. Chat can prepare a new
-daily task, record an outcome, or reserve a slot on Stellar’s calendar. Review
-each proposal and choose **Apply change** to save it. The chat button at the
-bottom of other views opens the same conversations in a smaller window.
-
-![Stellar Chat with a proposed daily task awaiting approval](docs/screenshots/chat-desktop.png)
-
 ### On a phone
 
 <table>
@@ -57,8 +48,7 @@ bottom of other views opens the same conversations in a smaller window.
   </tr>
 </table>
 
-The phone screenshots use an iPhone-size browser viewport. The install dialog
-shows Stellar’s actual Home Screen icon.
+The installation screenshot shows the app’s own install dialog.
 
 ## Using the app
 
@@ -72,6 +62,11 @@ shows Stellar’s actual Home Screen icon.
 | `/pool` | Constellations star map and list |
 | `/tasks` | Tasks, planning rules, calendar connections, notifications, and appearance |
 | `/docs` | Generated API documentation |
+
+Ask Chat about your daily tasks, calendar, metrics, or stars. Chat can prepare a
+new daily task, record an outcome, or reserve a slot on Stellar’s calendar. Review
+each proposal and choose **Apply change** to save it. The chat button at the
+bottom of other views opens the same conversations in a smaller window.
 
 Task outcomes include done, incomplete, unreported, and don’t know. Optional tasks
 start unreported and sit outside the required daily target. Completing an optional
