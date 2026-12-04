@@ -1,0 +1,153 @@
+/* Synthetic replies exercise the compact landing and populated chat on desktop and phone. */
+const assert = require('node:assert/strict');
+const { chromium, webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { forecast, hour } = require('../weather_fixture.cjs');
+const base = process.env.STELLAR_TEST_URL || 'http://127.0.0.1:8000';
+const headline = 'Help me plan time to read and take a walk this afternoon.';
+const reply = 'There’s room for a walk at 3 PM. I’d leave the time after it open for reading.';
+
+async function check(engine, mobile) {
+  const browser = await ({ chromium, webkit })[engine].launch(engine === 'chromium' && process.env.CHROMIUM_EXECUTABLE
+    ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {});
+  try {
+    const context = await browser.newContext({
+      viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 960 },
+      serviceWorkers: 'block', isMobile: mobile, hasTouch: mobile, reducedMotion: 'reduce',
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(9000);
+    await page.clock.setFixedTime(new Date(hour(12) * 1000));
+    const errors = [];
+    const sends = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await context.addInitScript(({ data, at }) => {
+      localStorage.setItem('stellar:weather:theme', 'true');
+      localStorage.setItem('stellar:weather:place', JSON.stringify({ name: 'Demo City', latitude: 10, longitude: 20 }));
+      localStorage.setItem('stellar:weather:forecast', JSON.stringify({ key: '10,20', at, data }));
+    }, { data: forecast(0), at: hour(12) * 1000 });
+    let release, failNext = false;
+    const firstReply = new Promise(resolve => { release = resolve; });
+    await context.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== base) return route.abort();
+      if (url.pathname === '/api/chat/message') {
+        sends.push(route.request().postDataJSON());
+        if (sends.length === 1) await firstReply;
+        if (failNext) {
+          failNext = false;
+          return route.fulfill({ status: 503, json: { detail: 'Try again in a moment.' } });
+        }
+        return route.fulfill({ json: { text: reply, actions: [] } });
+      }
+      if (url.pathname.startsWith('/api/')) {
+        if (url.pathname === '/api/changes') return route.fulfill({ json: { records: '1', definitions: '1', pool: '1' } });
+        if (url.pathname === '/api/calendar/events') return route.fulfill({ json: { events: [] } });
+        if (url.pathname === '/api/calendar/task-planning') return route.fulfill({ json: { tasks: [] } });
+        if (url.pathname === '/api/calendar/external-events') return route.fulfill({ json: { events: [], complete: true, connections: [] } });
+        return route.fulfill({ json: [] });
+      }
+      return route.continue();
+    });
+
+    await page.goto(base + '/chat');
+    const composer = page.getByRole('textbox', { name: 'Message' });
+    const send = page.getByRole('button', { name: 'Send', exact: true });
+    const greeting = page.locator('#chat-greeting');
+    const state = value => page.locator('.stellar-chat[data-chat-view=' + value + ']').waitFor();
+    const snap = async state => {
+      if (process.env.STELLAR_CHAT_SHOTS) await page.screenshot({ path: process.env.STELLAR_CHAT_SHOTS + '/' + state + '-' + engine + '.png' });
+    };
+    await state('landing');
+    await page.locator('.stellar-weather-backdrop .is-current').waitFor();
+    await greeting.waitFor();
+    assert(await send.isDisabled(), 'Empty chat cannot be sent');
+    assert.equal(await page.locator('.chat-history:visible, .chat-history-menu:visible, [role=log]:visible').count(), 0);
+    const emptyHeight = (await composer.boundingBox()).height;
+    await composer.fill(headline);
+    await composer.press('Shift+Enter');
+    await composer.press('Shift+Enter');
+    await composer.press('Shift+Enter');
+    assert.equal(sends.length, 0);
+    assert((await composer.boundingBox()).height > emptyHeight, 'Composer grows with multiline drafts');
+    await composer.fill('');
+    await composer.blur();
+    await snap('landing');
+
+    const firstSend = page.waitForRequest('**/api/chat/message');
+    await composer.fill(headline);
+    if (mobile) await send.click(); else await composer.press('Enter');
+    await firstSend;
+    await state('conversation');
+    assert.equal(await greeting.isVisible(), false);
+    await page.locator('.chat-user').getByText(headline, { exact: true }).waitFor();
+    await page.getByRole('status').filter({ hasText: 'Stellar is thinking' }).waitFor();
+    release();
+    await page.getByText(reply).waitFor();
+    const surfaces = await page.evaluate(() => Object.fromEntries(
+      ['.stellar-chat', '.chat-conversation', '.chat-messages'].map(selector => {
+        const style = getComputedStyle(document.querySelector(selector));
+        return [selector, [style.backgroundColor, style.borderTopWidth]];
+      })
+    ));
+    for (const [selector, value] of Object.entries(surfaces)) assert.deepEqual(value, ['rgba(0, 0, 0, 0)', '0px'], selector);
+
+    if (!mobile) {
+      const columnsTouch = async () => {
+        const rail = await page.locator('.sidenav').boundingBox();
+        const history = await page.locator('.chat-history').boundingBox();
+        assert(Math.abs(history.x - rail.x - rail.width) <= 1, 'Conversation sidebar touches the tab rail');
+        assert.equal(history.y, rail.y);
+        assert.equal(history.height, rail.height);
+      };
+      await columnsTouch();
+      await page.locator('.sidebar-collapse').click();
+      await page.waitForFunction(() => document.documentElement.classList.contains('sidebar-collapsed'));
+      await columnsTouch();
+    } else {
+      await page.setViewportSize({ width: 320, height: 720 });
+      assert.equal(await page.locator('.chat-history').isVisible(), false);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const box = await composer.boundingBox();
+      assert(box.x >= 0 && box.x + box.width < 320 && box.y + box.height <= 720, JSON.stringify(box));
+      await page.setViewportSize({ width: 390, height: 844 });
+    }
+    await composer.blur();
+    await snap('conversation');
+
+    failNext = true;
+    await composer.fill('What time should I start?');
+    await send.click();
+    await page.getByText('Try again in a moment.').waitFor();
+    await send.click();
+    await page.waitForFunction(() => document.querySelectorAll('.chat-assistant').length === 2);
+    assert.equal(sends.at(-1).messages.filter(message => message.content === 'What time should I start?').length, 1);
+
+    if (mobile) await page.locator('.chat-history-menu summary').click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
+    await state('landing');
+    assert.equal(await composer.inputValue(), '');
+    await page.reload();
+    await state('landing');
+    assert.equal(await greeting.isVisible(), true);
+
+    if (mobile) await page.locator('.chat-history-menu summary').click();
+    await page.getByRole('button', { name: headline, exact: true }).click();
+    await state('conversation');
+    await page.getByText(reply).first().waitFor();
+    if (mobile) await page.locator('.nav-toggle').click();
+    await page.locator('.sidenav a[href^="/calendar"]').click();
+    await page.waitForURL('**/calendar');
+    await page.getByRole('button', { name: 'Open mini chat' }).click();
+    const mini = page.frameLocator('iframe[title="Mini chat"]');
+    await mini.getByText(reply).first().waitFor();
+    assert.deepEqual(errors, []);
+    console.log(`${engine}: landing, first-send transition, history, retry and mini chat passed`);
+  } finally {
+    await browser.close();
+  }
+}
+
+(async () => {
+  await check('chromium', false);
+  await check('webkit', true);
+})().catch(error => { console.error(error); process.exitCode = 1; });

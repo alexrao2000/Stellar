@@ -1,25 +1,42 @@
 <title>Chat · Stellar</title>
-<main class="wrap stellar-chat" aria-label="Stellar Chat">
-  <header class="chat-heading">
-    <div><h1>Chat</h1><p>Ask about Stellar or plan your tasks.</p></div>
-    <button class="chat-button" id="chat-new" type="button">＋ New chat</button>
-  </header>
-  <div class="chat-layout">
-    <aside class="chat-history" aria-label="Conversations">
+<main class="stellar-chat" aria-label="Stellar Chat" data-chat-view="landing">
+  <aside class="chat-history" aria-label="Conversations" hidden>
+    <header>
       <h2>Conversations</h2>
-      <div id="chat-threads"></div>
-      <label class="chat-thread-picker">Conversation<select id="chat-thread-picker"></select></label>
-    </aside>
-    <section class="chat-conversation" aria-label="Conversation">
-      <div id="chat-messages" class="chat-messages" role="log" aria-live="polite" aria-label="Messages"></div>
+      <button class="chat-button chat-icon" id="chat-new" type="button" aria-label="New chat" title="New chat">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </header>
+    <div class="chat-threads" id="chat-threads"></div>
+  </aside>
+  <section class="chat-conversation" aria-label="Conversation">
+    <div id="chat-messages" class="chat-messages" role="log" aria-label="Messages" tabindex="-1" hidden></div>
+    <div class="chat-composer">
+      <h1 class="chat-greeting" id="chat-greeting">What’s on your radar?</h1>
       <form id="chat-form" class="chat-form">
+        <details class="chat-history-menu" hidden>
+          <summary class="chat-icon" aria-label="Conversations" title="Conversations">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.6 6.4M3 16v-4h4m5-5v5l3 2"/></svg>
+          </summary>
+          <div class="chat-history-panel">
+            <header>
+              <h2>Conversations</h2>
+              <button class="chat-button chat-icon" id="chat-menu-new" type="button" aria-label="New chat" title="New chat">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+            </header>
+            <div class="chat-threads" id="chat-menu-threads"></div>
+          </div>
+        </details>
         <label class="chat-sr" for="chat-input">Message</label>
-        <textarea id="chat-input" class="chat-input" name="message" rows="2" maxlength="3000" placeholder="Message Stellar…" required></textarea>
-        <button class="chat-button chat-send" type="submit">Send</button>
+        <textarea id="chat-input" class="chat-input" name="message" rows="1" maxlength="3000" placeholder="Message Stellar…" required></textarea>
+        <button class="chat-button chat-icon chat-send" type="submit" aria-label="Send" title="Send" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+        </button>
       </form>
       <p id="chat-status" class="chat-status" role="status"></p>
-    </section>
-  </div>
+    </div>
+  </section>
 </main>
 <script id="chat-boot" type="application/json">__BOOTSTRAP__</script>
-<script src="/app-assets/chat.js?v=1" defer></script>
+<script src="/app-assets/chat.js?v=2" defer></script>

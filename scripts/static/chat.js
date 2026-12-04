@@ -4,11 +4,15 @@
   const { scope, mini, tz } = JSON.parse(document.getElementById('chat-boot').textContent);
   const $ = selector => document.querySelector(selector);
   const input = $('#chat-input'), form = $('#chat-form'), log = $('#chat-messages'), status = $('#chat-status');
-  const sendButton = form.querySelector('button');
+  const main = $('.stellar-chat'), greeting = $('#chat-greeting'), historyMenu = $('.chat-history-menu');
+  const historyLists = [$('#chat-threads'), $('#chat-menu-threads')];
+  const sendButton = form.querySelector('button[type=submit]');
   const prefix = 'stellar:chat:' + scope + ':';
   const activeKey = prefix + 'active';
   const local = new Map();
   const pending = new Set();
+  const drafts = new Map();
+  const failed = new Map();
   const dateTime = new Intl.DateTimeFormat([], { timeZone: tz, dateStyle: 'medium', timeStyle: 'short' });
   const text = (tag, value, css) => {
     const node = document.createElement(tag);
@@ -31,9 +35,11 @@
   };
   const save = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
   const thread = id => savedThreads().find(row => row.id === id);
-  let current = read(activeKey) || savedThreads()[0]?.id || null;
+  const lastSelected = read(activeKey);
+  let current = lastSelected === null ? savedThreads()[0]?.id || null : lastSelected || null;
+  let renderedThread;
   let signedOut = false;
-  if (mini) document.body.dataset.chatMini = 'true';
+  main.toggleAttribute('data-chat-mini', mini);
 
   function store(row) {
     if (signedOut) return;
@@ -43,57 +49,69 @@
     save(prefix + row.id, JSON.stringify(row));
   }
 
-  function select(id, focus = false) {
-    current = id;
-    save(activeKey, id || '');
-    status.textContent = '';
+  function select(id, { remember = true, focus = false } = {}) {
+    if (id !== current) {
+      drafts.set(current, input.value);
+      current = id;
+      input.value = drafts.get(current) || '';
+    }
+    if (remember) save(activeKey, id || '');
+    historyMenu.open = false;
     render();
-    if (focus) input.focus();
+    if (focus) input.focus({ preventScroll: true });
   }
 
-  const starter = [
-    'What’s left on my list today?',
-    'How does Calendar suggest task times?',
-    'Help me plan a 10-minute run.',
-  ];
+  function sampleGreeting(previous) {
+    const choices = ['What’s on your radar?', 'Where should we head today?', 'What’s in your orbit today?']
+      .filter(choice => choice !== previous);
+    greeting.textContent = choices[Math.floor(Math.random() * choices.length)];
+  }
+
+  function updateComposer() {
+    input.style.height = 'auto';
+    input.style.height = `${input.scrollHeight}px`;
+    sendButton.disabled = signedOut || pending.has(current) || !input.value.trim();
+  }
 
   function render() {
     const rows = savedThreads();
-    const history = $('#chat-threads');
-    const picker = $('#chat-thread-picker');
-    history.replaceChildren();
-    picker.replaceChildren(new Option('New chat', ''));
-    for (const row of rows) {
-      const button = text('button', row.title, 'chat-thread');
-      button.type = 'button';
-      if (row.id === current) button.setAttribute('aria-current', 'true');
-      button.addEventListener('click', () => select(row.id));
-      history.append(button);
-      picker.append(new Option(row.title, row.id));
-    }
-    picker.value = current || '';
     const row = rows.find(item => item.id === current);
-    log.replaceChildren();
-    if (!row?.messages.length) {
-      const empty = text('div', '', 'chat-empty');
-      empty.append(text('h2', 'What would you like to work on?'));
-      for (const prompt of starter) {
-        const button = text('button', prompt, 'chat-button chat-example');
+    const conversation = Boolean(row?.messages.length);
+    const follow = renderedThread !== current || log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+    const offset = log.scrollTop;
+    renderedThread = current;
+    main.dataset.chatView = conversation ? 'conversation' : 'landing';
+    main.toggleAttribute('data-has-history', rows.length > 0);
+    greeting.hidden = conversation;
+    log.hidden = !conversation;
+    historyMenu.hidden = $('.chat-history').hidden = !rows.length;
+    for (const list of historyLists) {
+      list.replaceChildren();
+      for (const item of rows) {
+        const button = text('button', item.title, 'chat-thread');
         button.type = 'button';
-        button.addEventListener('click', () => { input.value = prompt; input.focus(); });
-        empty.append(button);
+        button.title = item.title;
+        if (item.id === current) button.setAttribute('aria-current', 'true');
+        button.addEventListener('click', () => {
+          select(item.id);
+          log.focus({ preventScroll: true });
+        });
+        list.append(button);
       }
-      log.append(empty);
     }
+    log.replaceChildren();
     for (const message of row?.messages || []) {
       const block = text('article', '', 'chat-message chat-' + message.role);
-      block.append(text('span', message.role === 'user' ? 'You' : 'Stellar', 'chat-speaker'));
-      block.append(text('p', message.content));
-      for (const action of message.actions || []) block.append(actionCard(row.id, message.id, action));
+      const bubble = text('div', '', 'chat-bubble');
+      bubble.append(text('span', message.role === 'user' ? 'You' : 'Stellar', 'chat-speaker'));
+      bubble.append(text('p', message.content));
+      for (const action of message.actions || []) bubble.append(actionCard(row.id, message.id, action));
+      block.append(bubble);
       log.append(block);
     }
-    sendButton.disabled = signedOut || pending.has(current);
-    if (row?.messages.length) log.scrollTop = log.scrollHeight;
+    status.textContent = pending.has(current) ? 'Stellar is thinking…' : failed.get(current)?.error || '';
+    updateComposer();
+    if (conversation) log.scrollTop = follow ? log.scrollHeight : offset;
   }
 
   function description(action) {
@@ -162,20 +180,59 @@
     return block;
   }
 
-  $('#chat-new').addEventListener('click', () => select(null, true));
-  $('#chat-thread-picker').addEventListener('change', event => select(event.target.value || null));
+  function newChat() {
+    sampleGreeting(greeting.textContent);
+    drafts.delete(null);
+    if (!current) input.value = '';
+    select(null, { focus: true });
+  }
+
+  $('#chat-new').addEventListener('click', newChat);
+  $('#chat-menu-new').addEventListener('click', newChat);
+  historyMenu.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !historyMenu.open) return;
+    event.preventDefault();
+    historyMenu.open = false;
+    historyMenu.querySelector('summary').focus();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (historyMenu.open && !historyMenu.contains(event.target)) historyMenu.open = false;
+  });
+  input.addEventListener('input', updateComposer);
+  input.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    if (!sendButton.disabled) form.requestSubmit();
+  });
+  if (!mini && top.visualViewport) {
+    const viewport = top.visualViewport;
+    const updateHeight = () => {
+      const inset = viewport.scale === 1 && matchMedia('(max-width: 760px)').matches
+        ? Math.max(0, top.innerHeight - viewport.height - viewport.offsetTop) : 0;
+      main.style.setProperty('--chat-keyboard-inset', `${inset}px`);
+      if (document.activeElement === input) log.scrollTop = log.scrollHeight;
+    };
+    viewport.addEventListener('resize', updateHeight);
+    viewport.addEventListener('scroll', updateHeight);
+    updateHeight();
+  }
+
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const message = input.value.trim();
     if (!message || signedOut || pending.has(current)) return;
     const row = thread(current) || { id: crypto.randomUUID(), title: message.replace(/\s+/g, ' ').slice(0, 70), messages: [] };
-    row.messages.push({ id: crypto.randomUUID(), role: 'user', content: message });
+    const previous = failed.get(row.id);
+    if (previous?.message !== message || row.messages.at(-1)?.id !== previous.messageId) {
+      row.messages.push({ id: crypto.randomUUID(), role: 'user', content: message });
+    }
     store(row);
     const id = row.id;
+    failed.delete(id);
     pending.add(id);
     input.value = '';
-    select(id);
-    status.textContent = 'Stellar is thinking…';
+    select(id, { focus: true });
+    log.scrollTop = log.scrollHeight;
     try {
       const messages = row.messages.slice(-16).map(({ role, content, actions }) => {
         const history = (actions || []).map(action => description(action) + ' (' + (action.result || 'proposed') + ')').join('\n');
@@ -186,30 +243,34 @@
       const fresh = thread(id) || row;
       fresh.messages.push({ id: crypto.randomUUID(), role: 'assistant', content: data.text, actions: data.actions });
       store(fresh);
-      if (current === id) status.textContent = '';
     } catch (error) {
-      if (current === id && !signedOut) {
-        status.textContent = error.message;
-        if (!input.value) input.value = message;
-      }
+      if (signedOut) return;
+      failed.set(id, { message, messageId: row.messages.at(-1).id, error: error.message });
+      if (current === id && !input.value) input.value = message;
     } finally {
       pending.delete(id);
       render();
     }
   });
   window.addEventListener('storage', event => {
-    if (event.key === activeKey) current = event.newValue || null;
-    if (event.key?.startsWith(prefix)) {
-      if (event.key !== activeKey && !event.newValue) local.delete(event.key.slice(prefix.length));
+    if (event.key === activeKey) {
+      select(event.newValue || null, { remember: false });
+    } else if (event.key?.startsWith(prefix)) {
+      if (!event.newValue) local.delete(event.key.slice(prefix.length));
       render();
     }
   });
   top.addEventListener('stellar:task-cache-cleared', () => {
     signedOut = true;
     local.clear();
+    drafts.clear();
+    failed.clear();
     log.replaceChildren();
+    historyLists.forEach(list => list.replaceChildren());
+    input.value = '';
     input.disabled = true;
     sendButton.disabled = true;
   });
+  sampleGreeting();
   render();
 })();

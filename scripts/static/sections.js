@@ -116,7 +116,7 @@
     const entry = [...entries.values()].find(entry => entry.frame?.contentWindow === source);
     if (entry) route(entry, url, state, method);
   };
-  const primaryNodes = () => [...document.body.children].filter(node => !node.matches('.sidenav, script, style, link, #install-dialog, .stellar-section, .stellar-transition-loader, .stellar-weather-backdrop'));
+  const primaryNodes = () => [...document.body.children].filter(node => !node.matches('.sidenav, script, style, link, #install-dialog, .stellar-section, .stellar-transition-loader, .stellar-weather-backdrop, .chat-launcher, .chat-drawer'));
   const show = entry => {
     initial.scroll = current === initial ? scrollY : initial.scroll;
     current = entry;

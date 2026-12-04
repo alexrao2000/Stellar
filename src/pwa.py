@@ -80,7 +80,7 @@ HEAD = """<meta charset="utf-8">
 <link rel="icon" href="/favicon.svg?v=stellar-1" type="image/svg+xml">
 <link rel="apple-touch-icon" sizes="180x180" href="/app-assets/stellar-apple-touch-icon.png?v=2">
 <script src="/app-assets/navigation.js?v=8"></script>
-<script src="/app-assets/sections.js?v=5"></script>
+<script src="/app-assets/sections.js?v=6"></script>
 <link rel="stylesheet" href="/app-assets/sections.css?v=2">
 <script src="/app-assets/sync.js?v=6"></script>
 <script src="/app-assets/reports.js?v=10"></script>
@@ -92,7 +92,7 @@ HEAD = """<meta charset="utf-8">
 <link rel="stylesheet" href="/app-assets/space-theme.css?v=2">
 <script src="/app-assets/workspace.js?v=15" defer></script>
 <script src="/app-assets/app.js?v=13" defer></script>
-<link rel="stylesheet" href="/app-assets/chat.css?v=1">
+<link rel="stylesheet" href="/app-assets/chat.css?v=2">
 <script src="/app-assets/chat-launcher.js?v=1" defer></script>"""
 
 RANGE_ASSETS = ("/app-assets/ranges.css?v=10", "/app-assets/ranges.js?v=10")
