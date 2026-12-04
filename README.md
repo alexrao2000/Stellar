@@ -143,10 +143,9 @@ For an exposed deployment, create a user in Supabase Auth and set
 [the authentication lockdown](sql/auth_lockdown.sql). The app uses HTTP-only
 session cookies. Production Vercel deployments require authentication.
 
-Chat sends recent conversation messages and relevant account details to the AI
-provider to answer a question. Conversation history stays in the current browser.
-Vercel can authenticate Chat to AI Gateway with project OIDC. For local use, set
-`AI_GATEWAY_API_KEY` or run with a Vercel development OIDC token.
+Chat sends recent conversation messages and relevant account details directly
+to OpenAI to answer a question. Conversation history and model preferences stay
+in the current browser. Set the server-side `OPENAI_API_KEY` to enable Chat.
 
 ## Optional Google Tasks import
 

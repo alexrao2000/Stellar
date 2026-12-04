@@ -1,14 +1,16 @@
 /* Chat messages and drafts stay in browser storage scoped to the Stellar account.
    Only an explicit review button sends a write to the existing app endpoints. */
 (() => {
-  const { scope, mini, tz } = JSON.parse(document.getElementById('chat-boot').textContent);
+  const { scope, mini, tz, options } = JSON.parse(document.getElementById('chat-boot').textContent);
   const $ = selector => document.querySelector(selector);
   const input = $('#chat-input'), form = $('#chat-form'), log = $('#chat-messages'), status = $('#chat-status');
   const main = $('.stellar-chat'), greeting = $('#chat-greeting'), historyMenu = $('.chat-history-menu');
+  const modelMenu = $('#chat-model-menu'), composerMenus = [historyMenu, modelMenu];
   const historyLists = [$('#chat-threads'), $('#chat-menu-threads')];
   const sendButton = form.querySelector('button[type=submit]');
   const prefix = 'stellar:chat:' + scope + ':';
   const activeKey = prefix + 'active';
+  const preferencesKey = prefix + 'preferences';
   const local = new Map();
   const pending = new Set();
   const drafts = new Map();
@@ -26,7 +28,7 @@
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        if (!key.startsWith(prefix) || key === activeKey) continue;
+        if (!key.startsWith(prefix) || key === activeKey || key === preferencesKey) continue;
         const row = JSON.parse(read(key));
         if (row?.id && Array.isArray(row.messages)) threads.set(row.id, row);
       }
@@ -40,6 +42,46 @@
   let renderedThread;
   let signedOut = false;
   main.toggleAttribute('data-chat-mini', mini);
+
+  const groups = { model: options.models, effort: options.efforts };
+  const selection = { ...options.defaults };
+  const radios = [];
+  for (const [name, choices] of Object.entries(groups)) {
+    const fieldset = $('#chat-' + name + '-options');
+    for (const [value, label] of Object.entries(choices)) {
+      const row = text('label', label);
+      const control = document.createElement('input');
+      control.type = 'radio';
+      control.name = name;
+      control.value = value;
+      row.append(control);
+      fieldset.append(row);
+      radios.push(control);
+      control.addEventListener('change', () => {
+        selection[name] = control.value;
+        save(preferencesKey, JSON.stringify(selection));
+        paintModelLabel();
+      });
+    }
+  }
+
+  function paintModelLabel() {
+    const label = groups.model[selection.model] + ' · ' + groups.effort[selection.effort];
+    $('#chat-model-label').textContent = label;
+    modelMenu.querySelector('summary').setAttribute('aria-label', 'Model and effort, ' + label);
+  }
+
+  function restorePreferences(value) {
+    let preferences;
+    try { preferences = JSON.parse(value); } catch {}
+    for (const [name, choices] of Object.entries(groups)) {
+      const selected = preferences?.[name];
+      selection[name] = Object.hasOwn(choices, selected) ? selected : options.defaults[name];
+    }
+    radios.forEach(control => { control.checked = selection[control.name] === control.value; });
+    paintModelLabel();
+  }
+  restorePreferences(read(preferencesKey));
 
   function store(row) {
     if (signedOut) return;
@@ -56,7 +98,7 @@
       input.value = drafts.get(current) || '';
     }
     if (remember) save(activeKey, id || '');
-    historyMenu.open = false;
+    composerMenus.forEach(menu => { menu.open = false; });
     render();
     if (focus) input.focus({ preventScroll: true });
   }
@@ -189,14 +231,21 @@
 
   $('#chat-new').addEventListener('click', newChat);
   $('#chat-menu-new').addEventListener('click', newChat);
-  historyMenu.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || !historyMenu.open) return;
-    event.preventDefault();
-    historyMenu.open = false;
-    historyMenu.querySelector('summary').focus();
-  });
+  for (const menu of composerMenus) {
+    menu.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !menu.open) return;
+      event.preventDefault();
+      menu.open = false;
+      menu.querySelector('summary').focus();
+    });
+    menu.addEventListener('toggle', () => {
+      if (menu.open) composerMenus.filter(other => other !== menu).forEach(other => { other.open = false; });
+    });
+  }
   document.addEventListener('pointerdown', event => {
-    if (historyMenu.open && !historyMenu.contains(event.target)) historyMenu.open = false;
+    for (const menu of composerMenus) {
+      if (menu.open && !menu.contains(event.target)) menu.open = false;
+    }
   });
   input.addEventListener('input', updateComposer);
   input.addEventListener('keydown', event => {
@@ -238,7 +287,7 @@
         const history = (actions || []).map(action => description(action) + ' (' + (action.result || 'proposed') + ')').join('\n');
         return { role, content: (history ? content + '\n' + history : content).slice(0, 3000) };
       });
-      const data = await request('/api/chat/message', { messages });
+      const data = await request('/api/chat/message', { messages, ...selection });
       if (signedOut) return;
       const fresh = thread(id) || row;
       fresh.messages.push({ id: crypto.randomUUID(), role: 'assistant', content: data.text, actions: data.actions });
@@ -255,6 +304,8 @@
   window.addEventListener('storage', event => {
     if (event.key === activeKey) {
       select(event.newValue || null, { remember: false });
+    } else if (event.key === preferencesKey) {
+      restorePreferences(event.newValue);
     } else if (event.key?.startsWith(prefix)) {
       if (!event.newValue) local.delete(event.key.slice(prefix.length));
       render();
@@ -267,6 +318,7 @@
     failed.clear();
     log.replaceChildren();
     historyLists.forEach(list => list.replaceChildren());
+    modelMenu.hidden = true;
     input.value = '';
     input.disabled = true;
     sendButton.disabled = true;

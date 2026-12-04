@@ -16,8 +16,17 @@ from .calendar_connections import external_events, owner
 from .calendar_schedule import events
 
 router = APIRouter()
-MODEL = 'openai/gpt-5.4-mini'
-URL = 'https://ai-gateway.vercel.sh/v1/chat/completions'
+URL = 'https://api.openai.com/v1/responses'
+MODELS = {'gpt-5.4-mini': 'GPT-5.4 mini', 'gpt-5.4': 'GPT-5.4'}
+EFFORTS = {
+    'low': ('Low', 1500, 20),
+    'medium': ('Medium', 2400, 30),
+    'high': ('High', 3600, 45),
+    'xhigh': ('Extra high', 5500, 60),
+}
+DEFAULT_MODEL = 'gpt-5.4-mini'
+DEFAULT_EFFORT = 'low'
+TOOL_ROUNDS = 3
 Title = Annotated[str, StringConstraints(min_length=1, max_length=160, strip_whitespace=True)]
 
 
@@ -28,6 +37,14 @@ class Message(BaseModel):
 
 class Conversation(BaseModel):
     messages: list[Message] = Field(min_length=1, max_length=16)
+    model: str = DEFAULT_MODEL
+    effort: str = DEFAULT_EFFORT
+
+    @model_validator(mode='after')
+    def supported_selection(self):
+        if self.model not in MODELS or self.effort not in EFFORTS:
+            raise ValueError('Choose a supported model and reasoning effort.')
+        return self
 
 
 class DailyTask(BaseModel):
@@ -60,7 +77,9 @@ class Reserve(BaseModel):
         return self
 
 
-Actions = TypeAdapter(list[Annotated[DailyTask | Report | Reserve, Field(discriminator='kind')]])
+Actions = TypeAdapter(list[DailyTask | Report | Reserve])
+_action_schema = Actions.json_schema()
+_action_definitions = _action_schema.pop('$defs')
 
 INTRO = """You are Stellar's in-app assistant. Give concise plain-text answers. Space is for
 daily tasks and Constellations holds undated stars and dependencies. Calendar suggests
@@ -84,14 +103,13 @@ def storage_scope(request: Request) -> str:
     return sha256(('stellar-chat:' + owner(request)).encode()).hexdigest()
 
 
-def _credential(request: Request) -> str:
-    if os.getenv('VERCEL'):
-        return request.headers.get('x-vercel-oidc-token', '') or os.getenv('AI_GATEWAY_API_KEY', '')
-    return os.getenv('AI_GATEWAY_API_KEY', '') or os.getenv('VERCEL_OIDC_TOKEN', '')
+def composer_options() -> dict:
+    return {'models': MODELS, 'efforts': {key: spec[0] for key, spec in EFFORTS.items()},
+            'defaults': {'model': DEFAULT_MODEL, 'effort': DEFAULT_EFFORT}}
 
 
 def _tool(name, description, schema):
-    return {'type': 'function', 'function': {'name': name, 'description': description, 'parameters': schema}}
+    return {'type': 'function', 'name': name, 'description': description, 'parameters': schema, 'strict': False}
 
 
 TOOLS = [
@@ -101,7 +119,7 @@ TOOLS = [
               'day': {'type': 'string', 'format': 'date'},
           }, 'required': ['area'], 'additionalProperties': False}),
     _tool('propose_changes', 'Draft up to five changes for the user to review. No change executes here.',
-          {'type': 'object', 'properties': {'actions': {**Actions.json_schema(), 'maxItems': 5}},
+          {'type': 'object', '$defs': _action_definitions, 'properties': {'actions': {**_action_schema, 'maxItems': 5}},
            'required': ['actions'], 'additionalProperties': False}),
 ]
 
@@ -151,41 +169,50 @@ def chat(body: Conversation, request: Request, response: Response) -> dict:
     response.headers['Cache-Control'] = 'no-store'
     if body.messages[-1].role != 'user':
         raise HTTPException(422, 'Finish the conversation with a message from you.')
-    token = _credential(request)
+    token = os.getenv('OPENAI_API_KEY')
     if not token:
-        raise HTTPException(503, 'Chat needs an AI Gateway connection.')
+        raise HTTPException(503, 'Chat needs an OpenAI API connection.')
     from . import server
 
-    messages = [{'role': 'system', 'content': INTRO + f' Today is {server._today()}, timezone {server._app_tz()}.'},
-                *(message.model_dump() for message in body.messages)]
+    items = [message.model_dump() for message in body.messages]
     proposals = []
-    with httpx.Client(timeout=18) as client:
-        for step in range(3):
-            payload = {'model': os.getenv('AI_GATEWAY_MODEL') or MODEL, 'messages': messages, 'max_completion_tokens': 900}
-            if step < 2:
-                payload['tools'] = TOOLS
+    _, token_limit, timeout = EFFORTS[body.effort]
+    payload = {'model': body.model, 'reasoning': {'effort': body.effort},
+               'instructions': INTRO + f' Today is {server._today()}, timezone {server._app_tz()}.',
+               'input': items, 'max_output_tokens': token_limit, 'store': False,
+               'include': ['reasoning.encrypted_content'], 'parallel_tool_calls': False, 'tools': TOOLS}
+    with httpx.Client(timeout=httpx.Timeout(timeout, connect=5)) as client:
+        for step in range(TOOL_ROUNDS + 1):
+            if step == TOOL_ROUNDS:
+                payload['tool_choice'] = 'none'
             try:
                 result = client.post(URL, headers={'Authorization': 'Bearer ' + token}, json=payload)
-                if result.status_code == 403 and result.json().get('error', {}).get('type') == 'customer_verification_required':
-                    raise HTTPException(503, 'Chat is waiting for AI Gateway billing verification.')
                 result.raise_for_status()
-                message = result.json()['choices'][0]['message']
+                reply = result.json()
+                output = reply['output']
+            except httpx.HTTPStatusError as error:
+                if error.response.status_code in {401, 403}:
+                    raise HTTPException(503, 'Chat’s OpenAI connection needs attention.') from None
+                if error.response.status_code == 429:
+                    raise HTTPException(503, 'OpenAI is limiting requests. Check the API quota or try again shortly.') from None
+                raise HTTPException(503, 'Chat could not get a reply. Try again in a moment.') from None
             except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
                 raise HTTPException(503, 'Chat could not get a reply. Try again in a moment.') from None
-            calls = message.get('tool_calls') or []
-            if not calls or step == 2:
-                answer = message.get('content')
+            calls = [item for item in output if item['type'] == 'function_call']
+            if not calls or step == TOOL_ROUNDS:
+                answer = '\n'.join(part.get('text') or part.get('refusal') or ''
+                                   for item in output if item['type'] == 'message' for part in item['content']).strip()
+                if not answer and (reply.get('incomplete_details') or {}).get('reason') == 'max_output_tokens' and not proposals:
+                    raise HTTPException(503, 'The model ran out of room to answer. Try a simpler prompt or lower effort.')
                 return {'text': (answer or ('Review these proposed changes.' if proposals else 'I could not answer that. Try rephrasing.'))[:3000],
                         'actions': proposals}
-            calls = calls[:4]
-            messages.append({'role': 'assistant', 'content': message.get('content') or '', 'tool_calls': calls})
+            items.extend(output)
             for call in calls:
                 try:
-                    function = call['function']
-                    args = json.loads(function['arguments'])
-                    if function['name'] == 'read_account':
+                    args = json.loads(call['arguments'])
+                    if call['name'] == 'read_account':
                         data = _read(request, args)
-                    elif function['name'] == 'propose_changes':
+                    elif call['name'] == 'propose_changes':
                         actions = Actions.validate_python(args['actions'][:5 - len(proposals)])
                         proposals.extend({**action.model_dump(mode='json'), 'id': str(uuid4())} for action in actions)
                         data = {'status': 'awaiting_review', 'count': len(proposals)}
@@ -193,5 +220,5 @@ def chat(body: Conversation, request: Request, response: Response) -> dict:
                         data = {'error': 'Unknown tool'}
                 except (HTTPException, ValidationError, ValueError, KeyError, TypeError, httpx.HTTPError):
                     data = {'error': 'This information or proposal could not be prepared. Ask for more details or try again.'}
-                messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': json.dumps(data)})
+                items.append({'type': 'function_call_output', 'call_id': call['call_id'], 'output': json.dumps(data)})
     raise HTTPException(503, 'Chat is temporarily unavailable.')

@@ -2078,7 +2078,7 @@ def page_calendar(day: str | None = None, view: str | None = None, tab_frame: bo
 @app.get("/chat", response_class=HTMLResponse)
 def page_chat(request: Request, tab_frame: bool = False, mini: bool = False) -> HTMLResponse:
     html = _render("chat.html", {"scope": chat.storage_scope(request), "mode": "inline", "tab_frame": tab_frame or mini,
-                                "mini": mini, "tz": str(_app_tz())}, active="/chat")
+                                "mini": mini, "tz": str(_app_tz()), "options": chat.composer_options()}, active="/chat")
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 

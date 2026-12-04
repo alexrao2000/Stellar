@@ -52,6 +52,8 @@ async function check(engine, mobile) {
     await page.goto(base + '/chat');
     const composer = page.getByRole('textbox', { name: 'Message' });
     const send = page.getByRole('button', { name: 'Send', exact: true });
+    const modelMenu = page.locator('#chat-model-menu');
+    const modelLabel = modelMenu.locator('summary');
     const greeting = page.locator('#chat-greeting');
     const state = value => page.locator('.stellar-chat[data-chat-view=' + value + ']').waitFor();
     const snap = async state => {
@@ -60,6 +62,7 @@ async function check(engine, mobile) {
     await state('landing');
     await page.locator('.stellar-weather-backdrop .is-current').waitFor();
     await greeting.waitFor();
+    assert.match(await modelLabel.textContent(), /GPT-5\.4 mini · Low/);
     assert(await send.isDisabled(), 'Empty chat cannot be sent');
     assert.equal(await page.locator('.chat-history:visible, .chat-history-menu:visible, [role=log]:visible').count(), 0);
     const emptyHeight = (await composer.boundingBox()).height;
@@ -77,6 +80,8 @@ async function check(engine, mobile) {
     await composer.fill(headline);
     if (mobile) await send.click(); else await composer.press('Enter');
     await firstSend;
+    assert.equal(sends[0].model, 'gpt-5.4-mini');
+    assert.equal(sends[0].effort, 'low');
     await state('conversation');
     assert.equal(await greeting.isVisible(), false);
     await page.locator('.chat-user').getByText(headline, { exact: true }).waitFor();
@@ -127,6 +132,16 @@ async function check(engine, mobile) {
       await page.locator('.chat-history-menu summary').click();
     }
 
+    await modelLabel.click();
+    await snap('model-picker');
+    const stronger = modelMenu.getByRole('radio', { name: 'GPT-5.4', exact: true });
+    const higher = modelMenu.getByRole('radio', { name: 'High', exact: true });
+    await stronger.check();
+    await higher.check();
+    await higher.press('Escape');
+    assert.equal(await higher.isVisible(), false);
+    assert.match(await modelLabel.textContent(), /GPT-5\.4 · High/);
+
     failNext = true;
     await composer.fill('What time should I start?');
     await send.click();
@@ -134,6 +149,8 @@ async function check(engine, mobile) {
     await send.click();
     await page.waitForFunction(() => document.querySelectorAll('.chat-assistant').length === 2);
     assert.equal(sends.at(-1).messages.filter(message => message.content === 'What time should I start?').length, 1);
+    assert.equal(sends.at(-1).model, 'gpt-5.4');
+    assert.equal(sends.at(-1).effort, 'high');
 
     if (mobile) await page.locator('.chat-history-menu summary').click();
     await page.getByRole('button', { name: 'New chat', exact: true }).click();
@@ -142,6 +159,7 @@ async function check(engine, mobile) {
     await page.reload();
     await state('landing');
     assert.equal(await greeting.isVisible(), true);
+    assert.match(await modelLabel.textContent(), /GPT-5\.4 · High/);
 
     if (mobile) await page.locator('.chat-history-menu summary').click();
     await page.getByRole('button', { name: headline, exact: true }).click();
@@ -153,6 +171,7 @@ async function check(engine, mobile) {
     await page.getByRole('button', { name: 'Open mini chat' }).click();
     const mini = page.frameLocator('iframe[title="Mini chat"]');
     await mini.getByText(reply).first().waitFor();
+    assert.match(await mini.locator('#chat-model-menu summary').textContent(), /GPT-5\.4 · High/);
     assert.deepEqual(errors, []);
     console.log(`${engine}: landing, first-send transition, history, retry and mini chat passed`);
   } finally {

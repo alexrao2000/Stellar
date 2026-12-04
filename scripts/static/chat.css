@@ -37,15 +37,15 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
 }
 [data-chat-mini] .chat-greeting { margin-bottom: 16px; font-size: clamp(1.25rem, 5vw, 1.7rem); }
 .chat-composer { position: relative; flex: none; inline-size: min(100%, 730px); margin-inline: auto; }
-.chat-form, .chat-action-footer, .chat-drawer > header {
+.chat-composer-tools, .chat-action-footer, .chat-drawer > header {
   display: flex; align-items: center; gap: 8px;
 }
 .chat-form {
-  box-sizing: border-box; align-items: end; padding: 8px;
+  display: grid; gap: 4px; box-sizing: border-box; padding: 8px;
   border: 1px solid var(--chat-line); border-radius: 20px; background: var(--chat-surface);
 }
 .chat-input {
-  flex: 1; min-inline-size: 0; inline-size: 100%; block-size: 44px;
+  min-inline-size: 0; inline-size: 100%; block-size: 44px;
   min-block-size: 44px; max-block-size: min(160px, 33dvh);
   box-sizing: border-box; padding: 10px 8px; border: 0; border-radius: 8px;
   background: transparent; color: inherit; font: inherit; font-size: 16px; line-height: 24px;
@@ -67,8 +67,34 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
   width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8;
   stroke-linecap: round; stroke-linejoin: round;
 }
-.chat-form .chat-send { border-color: transparent; border-radius: 14px; background: #e4dcff; color: #161c2e; }
+.chat-form .chat-send { margin-inline-start: auto; border-color: transparent; border-radius: 14px; background: #e4dcff; color: #161c2e; }
 .chat-form .chat-send:hover { background: #f2edff; }
+.chat-model-menu { min-inline-size: 0; }
+.chat-model-menu summary {
+  display: flex; align-items: center; gap: 4px; min-block-size: 44px; padding-inline: 8px;
+  border-radius: 10px; color: var(--chat-muted); font-size: .85rem; font-weight: 600; cursor: pointer;
+}
+.chat-model-menu summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-model-menu summary svg {
+  flex: none; inline-size: 14px; block-size: 14px; fill: none; stroke: currentColor;
+  stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.chat-model-menu summary:hover, .chat-model-menu[open] summary { background: var(--chat-raised); color: var(--chat-text); }
+.chat-model-panel {
+  position: absolute; inset-inline-start: 0; inset-block-end: calc(100% + 8px); z-index: 2;
+  inline-size: min(100%, 260px); max-block-size: min(420px, 45dvh); overflow-y: auto;
+  overscroll-behavior: contain; box-sizing: border-box; padding: 8px;
+  border: 1px solid var(--chat-line); border-radius: 14px; background: var(--chat-surface);
+}
+.chat-model-panel fieldset { min-inline-size: 0; margin: 0; padding: 4px 0; border: 0; }
+.chat-model-panel legend { padding: 4px 8px; color: var(--chat-muted); font-size: .78rem; font-weight: 600; }
+.chat-model-panel label {
+  display: grid; grid-template-columns: minmax(0, 1fr) 16px; align-items: center; gap: 8px;
+  box-sizing: border-box; min-block-size: 40px; padding: 8px; cursor: pointer; border: 1px solid transparent; border-radius: 8px;
+}
+.chat-model-panel label:hover, .chat-model-panel label:has(:checked) { background: var(--chat-raised); border-color: var(--chat-line); }
+.chat-model-panel label:has(:focus-visible) { outline: 2px solid #e4dcff; outline-offset: -2px; }
+.chat-model-panel input { inline-size: 16px; block-size: 16px; margin: 0; accent-color: #e4dcff; }
 
 .chat-history, .chat-history-panel {
   --chat-history-fill: #101827de;
@@ -98,8 +124,8 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
 }
 .chat-thread[aria-current] { border-color: #c5d4f3a3; font-weight: 650; }
 .chat-history-menu { flex: none; }
-.chat-history-menu summary { list-style: none; }
-.chat-history-menu summary::-webkit-details-marker { display: none; }
+:is(.chat-history-menu, .chat-model-menu) summary { list-style: none; }
+:is(.chat-history-menu, .chat-model-menu) summary::-webkit-details-marker { display: none; }
 .chat-history-panel {
   position: absolute; inset-inline-start: 0; inset-block-end: calc(100% + 8px);
   z-index: 2; box-sizing: border-box; inline-size: min(100%, 300px);
