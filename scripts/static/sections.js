@@ -2,7 +2,8 @@
    and scroll position until the app closes. The initial section stays in place.
    Only the outer window owns browser history; child route changes are mirrored
    there. Inactive sections pause work explicitly (hiding an iframe does not
-   change its document visibility). Private content is never persisted to disk. */
+   change its document visibility). The first visit fades in, then the retained
+   document opens immediately. Private content is never persisted to disk. */
 (() => {
   const root = document.documentElement;
   const framed = parent !== window && new URLSearchParams(location.search).has('tab_frame');
@@ -22,6 +23,7 @@
     active = value;
     if (changed) {
       root.toggleAttribute('data-section-inactive', !active);
+      if (!active) root.setAttribute('data-section-visited', '');
       window.dispatchEvent(new Event('stellar:visibility'));
     }
     document.querySelectorAll('iframe').forEach(frame => {

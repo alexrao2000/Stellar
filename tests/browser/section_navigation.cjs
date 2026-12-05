@@ -118,7 +118,10 @@ async function check(engine, mobile) {
     }
     await settings.locator('#new-title').fill('Keep my unfinished draft');
     await click('Activity');
-    await activity.waitForFunction(() => window.sectionFades === 2);
+    assert.deepEqual(await activity.locator('body > .wrap').evaluate(node => {
+      const style = getComputedStyle(node);
+      return [window.sectionFades, style.animationName, style.opacity];
+    }), [1, 'none', '1'], 'A cached tab returns at full opacity without replaying the fade');
     assert.equal(await activity.locator('#q').inputValue(), 'Read');
     assert.equal(await activity.evaluate(() => window.testIdentity), 1234);
     assert.equal(await activity.evaluate(() => scrollY), activityScroll, 'Scroll position survives switching');
@@ -186,15 +189,20 @@ async function check(engine, mobile) {
     assert.deepEqual(errors, []);
     console.log(`${engine} ${mobile ? 'mobile' : 'desktop'}: warm returns ${returns.join(', ')} ms; retained state, history, deferred refresh, and hidden polling passed`);
     await page.screenshot({ path: `/private/tmp/stellar-navigation-${engine}-${mobile ? 'mobile' : 'desktop'}.png` });
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await click('Settings');
-    await click('Activity');
-    assert.equal(await activity.locator('body > .wrap').evaluate(node => getComputedStyle(node).animationName), 'none');
     await context.route('**/login?**', route => route.fulfill({ contentType: 'text/html', body: '<title>Sign in</title>Sign in' }));
     await context.route('**/api/expired', route => route.fulfill({ status: 401, body: '{}' }));
     await space.evaluate(() => fetch('/api/expired').catch(() => {}));
     await page.waitForURL('**/login?next=**');
     assert.equal(await page.locator('iframe.stellar-section').count(), 0, 'Expiry clears private section documents');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(base + '/data');
+    await page.waitForFunction(() => window.sectionFades === 1);
+    await page.reload();
+    await page.waitForFunction(() => window.sectionFades === 1);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.reload();
+    await page.waitForFunction(() => !document.documentElement.classList.contains('app-booting'));
+    assert.equal(await page.locator('body > .wrap').evaluate(node => getComputedStyle(node).animationName), 'none');
   } finally { await browser.close(); }
 }
 (async () => { for (const engine of ['chromium', 'webkit']) for (const mobile of [false, true]) await check(engine, mobile); })().catch(error => { console.error(error); process.exit(1); });

@@ -6,11 +6,12 @@
 html.stellar-section-open { overflow: hidden; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .workspace-ready > .dated-tasks,
-  body[data-page=today] > :is(.sidenav,.nav-toggle),
-  html:not(.app-booting,[data-section-inactive])
+  html:not(.app-booting,[data-section-inactive],[data-section-visited]) :is(
+    .workspace-ready > .dated-tasks,
+    body[data-page=today] > :is(.sidenav,.nav-toggle),
     body:is([data-space-theme=true], [data-page=pool]:not([data-embedded=true]))
-    > :is(.wrap,.stellar-chat:not([data-chat-mini]),.sky,#swagger-ui) {
+      > :is(.wrap,.stellar-chat:not([data-chat-mini]),.sky,#swagger-ui)
+  ) {
     animation: stellar-ui-enter 440ms ease-out;
   }
   @keyframes stellar-ui-enter { from { opacity: 0; } to { opacity: 1; } }

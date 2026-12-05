@@ -82,8 +82,8 @@ HEAD = """<meta charset="utf-8">
 <link rel="icon" href="/favicon.svg?v=stellar-1" type="image/svg+xml">
 <link rel="apple-touch-icon" sizes="180x180" href="/app-assets/stellar-apple-touch-icon.png?v=2">
 <script src="/app-assets/navigation.js?v=8"></script>
-<script src="/app-assets/sections.js?v=7"></script>
-<link rel="stylesheet" href="/app-assets/sections.css?v=3">
+<script src="/app-assets/sections.js?v=8"></script>
+<link rel="stylesheet" href="/app-assets/sections.css?v=4">
 <script src="/app-assets/sync.js?v=6"></script>
 <script src="/app-assets/reports.js?v=10"></script>
 <link rel="stylesheet" href="/app-assets/reports.css?v=13">
