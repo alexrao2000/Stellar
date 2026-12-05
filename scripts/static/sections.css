@@ -5,6 +5,17 @@
 .stellar-section[hidden], .stellar-primary-hidden { display: none !important; }
 html.stellar-section-open { overflow: hidden; }
 
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-ready > .dated-tasks,
+  body[data-page=today] > :is(.sidenav,.nav-toggle),
+  html:not(.app-booting,[data-section-inactive])
+    body:is([data-space-theme=true], [data-page=pool]:not([data-embedded=true]))
+    > :is(.wrap,.stellar-chat:not([data-chat-mini]),.sky,#swagger-ui) {
+    animation: stellar-ui-enter 440ms ease-out;
+  }
+  @keyframes stellar-ui-enter { from { opacity: 0; } to { opacity: 1; } }
+}
+
 html[data-weather-backdrop] .stellar-section { background: transparent; }
 html[data-weather-shared], html[data-weather-shared] body { background: transparent !important; }
 html[data-weather-shared] body > .space-backdrop { display: none; }

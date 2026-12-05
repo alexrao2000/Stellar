@@ -10,6 +10,7 @@
   try {
     if (parent !== window) active = framed ? parent.stellarSectionIsActive?.(window) !== false : parent.stellarPageActive?.() !== false;
   } catch {}
+  root.toggleAttribute('data-section-inactive', !active);
   try {
     if (parent !== window && parent.document.documentElement.hasAttribute('data-weather-backdrop')) {
       root.setAttribute('data-weather-backdrop', ''); root.setAttribute('data-weather-shared', '');
@@ -19,7 +20,10 @@
   window.stellarSetActive = value => {
     const changed = active !== value;
     active = value;
-    if (changed) window.dispatchEvent(new Event('stellar:visibility'));
+    if (changed) {
+      root.toggleAttribute('data-section-inactive', !active);
+      window.dispatchEvent(new Event('stellar:visibility'));
+    }
     document.querySelectorAll('iframe').forEach(frame => {
       try { frame.contentWindow?.stellarSetActive?.(value && !frame.hidden && !!frame.getClientRects().length); } catch {}
     });

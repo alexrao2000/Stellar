@@ -13,6 +13,10 @@ async function check(engine, mobile) {
     await context.addInitScript(() => {
       const interval = setInterval;
       window.setInterval = (fn, ms, ...args) => interval(fn, ms >= 15000 ? 400 : ms, ...args);
+      window.sectionFades = 0;
+      document.addEventListener('animationstart', event => {
+        if (event.animationName === 'stellar-ui-enter' && event.target.matches('body > .wrap')) window.sectionFades++;
+      });
     });
     const records = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, day: '2026-11-04', title: i % 2 ? 'Read' : 'Run', list_title: 'Daily', is_completed: false, notes: '' }));
     let revision = 1;
@@ -68,6 +72,7 @@ async function check(engine, mobile) {
     assert(!documents.some(url => /\/(tasks|data)\?/.test(url)), 'Unvisited sections must not preload');
     await click('Activity');
     const activity = await readyFrame('/data');
+    await activity.waitForFunction(() => window.sectionFades === 1);
     await activity.locator('#q').fill('Read');
     await activity.locator('#size').selectOption('20');
     await activity.evaluate(() => { window.testIdentity = 1234; scrollTo(0, 180); });
@@ -113,6 +118,7 @@ async function check(engine, mobile) {
     }
     await settings.locator('#new-title').fill('Keep my unfinished draft');
     await click('Activity');
+    await activity.waitForFunction(() => window.sectionFades === 2);
     assert.equal(await activity.locator('#q').inputValue(), 'Read');
     assert.equal(await activity.evaluate(() => window.testIdentity), 1234);
     assert.equal(await activity.evaluate(() => scrollY), activityScroll, 'Scroll position survives switching');
@@ -180,6 +186,10 @@ async function check(engine, mobile) {
     assert.deepEqual(errors, []);
     console.log(`${engine} ${mobile ? 'mobile' : 'desktop'}: warm returns ${returns.join(', ')} ms; retained state, history, deferred refresh, and hidden polling passed`);
     await page.screenshot({ path: `/private/tmp/stellar-navigation-${engine}-${mobile ? 'mobile' : 'desktop'}.png` });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await click('Settings');
+    await click('Activity');
+    assert.equal(await activity.locator('body > .wrap').evaluate(node => getComputedStyle(node).animationName), 'none');
     await context.route('**/login?**', route => route.fulfill({ contentType: 'text/html', body: '<title>Sign in</title>Sign in' }));
     await context.route('**/api/expired', route => route.fulfill({ status: 401, body: '{}' }));
     await space.evaluate(() => fetch('/api/expired').catch(() => {}));
