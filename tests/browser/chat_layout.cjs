@@ -4,7 +4,9 @@ const { chromium, webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwrigh
 const { forecast, hour } = require('../weather_fixture.cjs');
 const base = process.env.STELLAR_TEST_URL || 'http://127.0.0.1:8000';
 const headline = 'Help me plan time to read and take a walk this afternoon before I meet my friend at the library.';
+const shortTitle = 'Walk and Reading Plan';
 const reply = 'There’s room for a walk at 3 PM. I’d leave the time after it open for reading.';
+const formattedReply = `${reply}\n\n## Plan\n\n- **Walk first**\n- Read on the way\n\n[Library](/calendar)\n\n<em>example tag</em>\n\n![A photo](https://invalid.test/pixel)`;
 const planPrompt = 'When can I do my ten-minute run each day?';
 const iso = value => new Date(value * 1000).toISOString();
 
@@ -21,18 +23,33 @@ async function check(engine, mobile) {
     await page.clock.setFixedTime(new Date(hour(12) * 1000));
     const errors = [];
     const sends = [];
+    const titles = [];
     page.on('pageerror', error => errors.push(error.message));
     await context.addInitScript(({ data, at }) => {
       localStorage.setItem('stellar:weather:theme', 'true');
       localStorage.setItem('stellar:weather:place', JSON.stringify({ name: 'Demo City', latitude: 10, longitude: 20 }));
       localStorage.setItem('stellar:weather:forecast', JSON.stringify({ key: '10,20', at, data }));
+      window.messageActions = { copied: '', spoken: '', stops: 0 };
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { messageActions.copied = value; } } });
+      Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
+        getVoices: () => [],
+        speak: utterance => { messageActions.spoken = utterance.text; },
+        cancel: () => { messageActions.stops++; },
+      } });
+      window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
     }, { data: forecast(0), at: hour(12) * 1000 });
-    let release, failNext = false, nextDayBusy = false;
+    let release, releaseTitle, failNext = false, nextDayBusy = false;
     const bookings = [];
     const firstReply = new Promise(resolve => { release = resolve; });
+    const firstTitle = new Promise(resolve => { releaseTitle = resolve; });
     await context.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== base) return route.abort();
+      if (url.pathname === '/api/chat/title') {
+        titles.push(route.request().postDataJSON());
+        await firstTitle;
+        return route.fulfill({ json: { title: shortTitle } });
+      }
       if (url.pathname === '/api/chat/message') {
         sends.push(route.request().postDataJSON());
         if (sends.length === 1) await firstReply;
@@ -43,7 +60,7 @@ async function check(engine, mobile) {
         if (sends.at(-1).messages.at(-1).content === planPrompt) return route.fulfill({ json: {
           text: '', actions: [], plan: { task: 'Run', duration_seconds: 600, start: null, days: 3, outdoor: true },
         } });
-        return route.fulfill({ json: { text: reply, actions: [] } });
+        return route.fulfill({ json: { text: formattedReply, actions: [] } });
       }
       if (url.pathname.startsWith('/api/')) {
         if (url.pathname === '/api/changes') return route.fulfill({ json: { records: '1', definitions: '1', pool: '1' } });
@@ -112,6 +129,25 @@ async function check(engine, mobile) {
     await page.getByRole('status').filter({ hasText: 'Stellar is thinking' }).waitFor();
     release();
     await page.getByText(reply).waitFor();
+    const assistant = page.locator('.chat-assistant').first();
+    await assistant.getByRole('heading', { name: 'Plan' }).waitFor();
+    assert.equal(await assistant.locator('li strong').textContent(), 'Walk first');
+    assert.equal(await assistant.getByRole('link', { name: 'Library' }).getAttribute('href'), '/calendar');
+    assert.equal(await assistant.locator('em, img').count(), 0);
+    assert.match(await assistant.locator('.chat-message-text').textContent(), /<em>example tag<\/em>/);
+    const selectability = node => getComputedStyle(node).userSelect || getComputedStyle(node).webkitUserSelect;
+    assert.equal(await assistant.locator('.chat-message-text strong').evaluate(selectability), 'text');
+    assert.equal(await assistant.getByRole('heading', { name: 'Plan' }).evaluate(selectability), 'text');
+    assert.equal(await assistant.locator('.chat-speaker').evaluate(selectability), 'none');
+    await assistant.getByRole('button', { name: 'Copy message' }).click();
+    await page.getByRole('status').filter({ hasText: 'Message copied.' }).waitFor();
+    assert.equal(await page.evaluate(() => messageActions.copied), formattedReply);
+    await assistant.getByRole('button', { name: 'Read aloud' }).click();
+    const spoken = await page.evaluate(() => messageActions.spoken);
+    assert.match(spoken, /Walk first/);
+    assert.doesNotMatch(spoken, /\*\*|##/);
+    await assistant.getByRole('button', { name: 'Stop reading' }).click();
+    assert.equal(await page.evaluate(() => messageActions.stops), 1);
     const surfaces = await page.evaluate(() => Object.fromEntries(
       ['.stellar-chat', '.chat-conversation', '.chat-messages'].map(selector => {
         const style = getComputedStyle(document.querySelector(selector));
@@ -153,10 +189,13 @@ async function check(engine, mobile) {
     }
     const title = history.getByRole('button', { name: headline, exact: true });
     assert(await title.evaluate(button => {
-      const selection = document.createRange();
-      selection.selectNodeContents(button);
-      return selection.getClientRects().length > 1 && button.scrollWidth <= button.clientWidth && button.scrollHeight <= button.clientHeight;
-    }), 'The full title wraps inside its history button');
+      const style = getComputedStyle(button);
+      return style.textOverflow === 'clip' && style.whiteSpace === 'nowrap' && button.scrollWidth > button.clientWidth;
+    }), 'The full fallback title clips on one line without an ellipsis');
+    assert.equal(await title.getAttribute('title'), headline);
+    releaseTitle();
+    await history.getByRole('button', { name: shortTitle, exact: true }).waitFor();
+    assert.deepEqual(titles, [{ opening: headline }]);
     if (mobile) {
       await snap('history');
       await page.locator('.chat-history-menu summary').click();
@@ -189,14 +228,15 @@ async function check(engine, mobile) {
     await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await state('landing');
     assert.equal(await composer.inputValue(), '');
-    await page.evaluate(opening => {
+    await page.evaluate(({ opening, shortTitle }) => {
       const { scope } = JSON.parse(document.getElementById('chat-boot').textContent);
       const prefix = 'stellar:chat:' + scope + ':';
-      const key = Object.keys(localStorage).find(key => key.startsWith(prefix) && JSON.parse(localStorage.getItem(key) || 'null')?.title === opening);
+      const key = Object.keys(localStorage).find(key => key.startsWith(prefix) && JSON.parse(localStorage.getItem(key) || 'null')?.title === shortTitle);
       const row = JSON.parse(localStorage.getItem(key));
       row.title = opening.slice(0, 70);
+      delete row.titleGenerated;
       localStorage.setItem(key, JSON.stringify(row));
-    }, headline);
+    }, { opening: headline, shortTitle });
     await page.reload();
     await state('landing');
     assert.equal(await greeting.isVisible(), true);
@@ -232,8 +272,12 @@ async function check(engine, mobile) {
     const mini = page.frameLocator('iframe[title="Mini chat"]');
     await mini.getByText(reply).first().waitFor();
     assert.match(await mini.locator('#chat-model-menu > summary').getAttribute('aria-label'), /GPT-5\.4, High/);
+    await mini.locator('.chat-assistant').first().getByRole('button', { name: 'Read aloud' }).click();
+    await page.getByRole('button', { name: 'Close mini chat' }).click();
+    await page.getByRole('button', { name: 'Open mini chat' }).click();
+    await mini.locator('.chat-assistant').first().getByRole('button', { name: 'Read aloud' }).waitFor();
     assert.deepEqual(errors, []);
-    console.log(`${engine}: landing, first-send transition, history, retry and mini chat passed`);
+    console.log(`${engine}: Markdown, copy, read aloud, generated titles, retry and mini chat passed`);
   } finally {
     await browser.close();
   }

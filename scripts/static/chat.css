@@ -9,6 +9,8 @@
   color: var(--chat-text);
   color-scheme: dark;
 }
+:is(.stellar-chat, .chat-drawer, .chat-launcher, .sidenav) { -webkit-user-select: none; user-select: none; }
+.stellar-chat :is(.chat-input, .chat-message-text, .chat-message-text *) { -webkit-user-select: text; user-select: text; }
 body[data-page=chat] > .stellar-chat {
   --chat-nav-height: 0px;
   position: relative; z-index: 1;
@@ -130,7 +132,7 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
 .chat-threads { display: flex; flex-direction: column; gap: 4px; padding: 4px; overflow: auto; }
 .chat-thread {
   flex: none; background: var(--chat-history-fill);
-  min-inline-size: 0; text-align: start; font-weight: 500; white-space: normal; overflow-wrap: anywhere;
+  min-inline-size: 0; text-align: start; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: clip;
 }
 :is(.chat-history, .chat-history-panel) :is(.chat-thread:hover, .chat-thread[aria-current], header button:hover) {
   background: var(--chat-history-highlight);
@@ -161,8 +163,37 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
 .chat-user .chat-bubble {
   max-inline-size: 86%; border-radius: 16px 16px 5px 16px; background: var(--chat-raised);
 }
+.chat-message-header, .chat-message-actions { display: flex; align-items: center; }
+.chat-message-header { justify-content: space-between; gap: 12px; }
 .chat-speaker { color: var(--chat-muted); font-size: .75rem; font-weight: 650; }
-.chat-message p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+.chat-message-button {
+  display: grid; place-items: center; padding: 0; inline-size: 36px; block-size: 36px;
+  border: 0; border-radius: 8px; background: transparent; color: var(--chat-muted); cursor: pointer;
+}
+.chat-message-button:is(:hover, [aria-pressed=true]) { background: #788caf2e; color: var(--chat-text); }
+.chat-message-button svg {
+  width: 16px; height: 16px; fill: none; stroke: currentColor;
+  stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
+}
+.chat-message-text { min-inline-size: 0; overflow-wrap: anywhere; line-height: 1.55; }
+.chat-message-text[data-plain] { white-space: pre-wrap; }
+.chat-message-text > * { margin-block: 0 .65em; }
+.chat-message-text > :last-child { margin-block-end: 0; }
+.chat-message-text :is(ul, ol) { padding-inline-start: 1.4em; }
+.chat-message-text li + li { margin-block-start: .2em; }
+.chat-message-text :is(h1, h2, h3, h4, h5, h6) { color: inherit; font-size: 1.08em; line-height: 1.3; }
+.chat-message-text a { color: #cbd8ff; text-decoration: underline; }
+.chat-message-text blockquote { margin-inline: 0; padding-inline-start: .75em; border-inline-start: 2px solid var(--chat-line); }
+.chat-message-text blockquote > :first-child { margin-block-start: 0; }
+.chat-message-text blockquote > :last-child { margin-block-end: 0; }
+.chat-message-text hr { border: 0; border-block-start: 1px solid var(--chat-line); }
+.chat-message-text :is(pre, code) { background: #090f1c; }
+.chat-message-text code { padding: .08em .28em; border-radius: 4px; }
+.chat-message-text pre { max-inline-size: 100%; overflow-x: auto; padding: .65em; border-radius: 8px; }
+.chat-message-text pre code { padding: 0; }
+.chat-message-text table { border-collapse: collapse; font-size: .9em; }
+.chat-message-text :is(th, td) { padding: .35em .5em; border: 1px solid var(--chat-line); }
+.chat-table-scroll { max-inline-size: 100%; overflow-x: auto; }
 .chat-action { margin-top: 12px; padding: 12px; border: 1px solid var(--chat-line); border-radius: 10px; background: #171f32; }
 .chat-action p { margin: 0 0 8px; }
 .chat-action-footer { flex-wrap: wrap; }
@@ -207,6 +238,9 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
   .chat-messages { padding-block-start: 16px; }
   .chat-bubble { padding: 10px 12px; }
 }
+@media (pointer: coarse) {
+  .chat-message-button { inline-size: 44px; block-size: 44px; }
+}
 
 .chat-launcher {
   display: grid; place-items: center; position: fixed; z-index: 24;
@@ -220,7 +254,7 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
 .chat-launcher svg { width: 24px; height: 24px; }
 .chat-launcher:hover { background: #39506e; }
 .chat-launcher:focus-visible, .chat-drawer :is(button, a):focus-visible,
-.stellar-chat :is(button, summary, textarea):focus-visible { outline: 2px solid #e4dcff; outline-offset: 2px; }
+.stellar-chat :is(button, summary, textarea, a):focus-visible { outline: 2px solid #e4dcff; outline-offset: 2px; }
 .chat-drawer {
   --chat-drawer-inset: max(env(safe-area-inset-bottom), var(--keyboard-inset, 0px));
   position: fixed; inset: auto max(12px, env(safe-area-inset-right)) max(12px, var(--chat-drawer-inset)) auto;

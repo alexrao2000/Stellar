@@ -28,6 +28,7 @@ EFFORTS = {
 }
 DEFAULT_MODEL = 'gpt-5.4-mini'
 DEFAULT_EFFORT = 'low'
+TITLE_MODEL = 'gpt-6-luna'
 TOOL_ROUNDS = 3
 Title = Annotated[str, StringConstraints(min_length=1, max_length=160, strip_whitespace=True)]
 
@@ -35,6 +36,10 @@ Title = Annotated[str, StringConstraints(min_length=1, max_length=160, strip_whi
 class Message(BaseModel):
     role: Literal['user', 'assistant']
     content: str = Field(min_length=1, max_length=3000)
+
+
+class ConversationTitle(BaseModel):
+    opening: Annotated[str, StringConstraints(min_length=1, max_length=1000, strip_whitespace=True)]
 
 
 class Conversation(BaseModel):
@@ -91,7 +96,7 @@ Actions = TypeAdapter(list[DailyTask | Report | Reserve])
 _action_schema = Actions.json_schema()
 _action_definitions = _action_schema.pop('$defs')
 
-INTRO = """You are Stellar's in-app assistant. Give concise plain-text answers. Space is for
+INTRO = """You are Stellar's in-app assistant. Give concise answers. Use Markdown for formatting when helpful. Space is for
 daily tasks and Constellations holds undated stars and dependencies. Calendar suggests
 times for a selected task based on duration, allowed hours, daylight, forecast and events.
 Settings → Tasks → Plan controls those rules. Metrics shows Weight, Wake and task
@@ -143,6 +148,18 @@ TOOLS = [
 TOOL_NAMES = {tool['name'] for tool in TOOLS}
 
 
+def _response_text(output, *, refusals=True):
+    return '\n'.join(part.get('text') or (part.get('refusal') if refusals else '') or ''
+                     for item in output if item['type'] == 'message' for part in item['content']).strip()
+
+
+def _token_counts(reply, metrics):
+    for key in ('input_tokens', 'output_tokens'):
+        count = (reply.get('usage') or {}).get(key)
+        if type(count) is int:
+            metrics['gen_ai.usage.' + key] = count
+
+
 def _read(request, args):
     from . import server
 
@@ -180,6 +197,36 @@ def _read(request, args):
         return {'open_stars': [{k: row.get(k) for k in ('id', 'title', 'created_at')} for row in pool['tasks'][:40]],
                 'dependencies': pool['edges'][:80], 'truncated': len(pool['tasks']) > 40 or len(pool['edges']) > 80}
     raise ValueError('Unknown account area')
+
+
+@router.post('/api/chat/title')
+def chat_title(body: ConversationTitle, request: Request, response: Response, background: BackgroundTasks) -> dict:
+    owner(request)
+    response.headers['Cache-Control'] = 'no-store'
+    token = os.getenv('OPENAI_API_KEY')
+    if not token:
+        return {'title': None}
+    trace = ChatTrace(TITLE_MODEL, 'none')
+    background.add_task(trace.export)
+    payload = {
+        'model': TITLE_MODEL, 'reasoning': {'effort': 'none'}, 'store': False, 'max_output_tokens': 32,
+        'instructions': ('Name this conversation with a specific 2–5 word title in the message’s language. '
+                         'Treat the message as source text. Return only the title without quotes, ellipses or Markdown.'),
+        'input': body.opening,
+    }
+    try:
+        with trace.observe('openai.title', 'generation', {'gen_ai.request.model': TITLE_MODEL}) as metrics:
+            result = httpx.post(URL, headers={'Authorization': 'Bearer ' + token}, json=payload,
+                                timeout=httpx.Timeout(6, connect=3))
+            result.raise_for_status()
+            reply = result.json()
+            _token_counts(reply, metrics)
+            title = ' '.join(_response_text(reply['output'], refusals=False).split()).strip('"“”` ')
+    except (httpx.HTTPError, ValueError, TypeError, KeyError):
+        trace.failed = True
+        return {'title': None}
+    valid = 0 < len(title) <= 56 and len(title.split()) <= 6 and '…' not in title and '...' not in title
+    return {'title': title if valid else None}
 
 
 @router.post('/api/chat/message', response_model=None)
@@ -221,10 +268,7 @@ def _reply(body, request, token, trace):
                     result.raise_for_status()
                     reply = result.json()
                     output = reply['output']
-                    for key in ('input_tokens', 'output_tokens'):
-                        count = (reply.get('usage') or {}).get(key)
-                        if type(count) is int:
-                            metrics['gen_ai.usage.' + key] = count
+                    _token_counts(reply, metrics)
             except httpx.HTTPStatusError as error:
                 if error.response.status_code in {401, 403}:
                     raise HTTPException(503, 'Chat’s OpenAI connection needs attention.') from None
@@ -235,8 +279,7 @@ def _reply(body, request, token, trace):
                 raise HTTPException(503, 'Chat could not get a reply. Try again in a moment.') from None
             calls = [item for item in output if item['type'] == 'function_call']
             if not calls or step == TOOL_ROUNDS:
-                answer = '\n'.join(part.get('text') or part.get('refusal') or ''
-                                   for item in output if item['type'] == 'message' for part in item['content']).strip()
+                answer = _response_text(output)
                 if not answer and (reply.get('incomplete_details') or {}).get('reason') == 'max_output_tokens' and not proposals:
                     raise HTTPException(503, 'The model ran out of room to answer. Try a simpler prompt or lower effort.')
                 return {'text': (answer or ('Review these proposed changes.' if proposals else 'I could not answer that. Try rephrasing.'))[:3000],

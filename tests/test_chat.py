@@ -15,6 +15,39 @@ def test_chat_requires_an_authenticated_request(monkeypatch):
         response = client.post('/api/chat/message', headers={'Origin': 'https://stellar.example'},
                                json={'messages': [{'role': 'user', 'content': 'Hello'}]})
         assert response.status_code == 401
+        response = client.post('/api/chat/title', headers={'Origin': 'https://stellar.example'},
+                               json={'opening': 'Hello'})
+        assert response.status_code == 401
+
+
+@pytest.mark.parametrize(('status', 'candidate', 'expected'), [
+    (200, 'Running Around Meetings', 'Running Around Meetings'),
+    (200, 'Weekly Plan...', None),
+    (503, '', None),
+])
+def test_chat_title_uses_a_small_independent_model(monkeypatch, status, candidate, expected):
+    monkeypatch.setenv('AUTH_ENABLED', 'false')
+    monkeypatch.delenv('VERCEL', raising=False)
+    monkeypatch.setenv('OPENAI_API_KEY', 'fixture')
+    monkeypatch.setattr(chat.ChatTrace, 'export', lambda *_: None)
+    opening = 'Find a good time to run around my meetings.'
+
+    def completion(url, **options):
+        assert url == 'https://api.openai.com/v1/responses'
+        body = options['json']
+        assert body['input'] == opening
+        assert body['model'] == 'gpt-6-luna' and body['reasoning']['effort'] == 'none'
+        assert body['store'] is False and 'tools' not in body
+        return httpx.Response(status, request=httpx.Request('POST', url), json={
+            'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': candidate}]}],
+        })
+
+    monkeypatch.setattr(chat.httpx, 'post', completion)
+    with TestClient(server.app) as client:
+        response = client.post('/api/chat/title', json={'opening': opening, 'model': 'gpt-5.4'})
+        assert response.status_code == 200
+        assert response.headers['cache-control'] == 'no-store'
+        assert response.json() == {'title': expected}
 
 
 @pytest.mark.parametrize(('selection', 'model', 'effort'), [

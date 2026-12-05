@@ -11,6 +11,7 @@
   const prefix = 'stellar:chat:' + scope + ':';
   const activeKey = prefix + 'active';
   const preferencesKey = prefix + 'preferences';
+  const titleJobs = top.stellarChatTitleJobs ||= new Set();
   const local = new Map();
   const pending = new Set();
   const drafts = new Map();
@@ -26,6 +27,26 @@
     if (css) node.className = css;
     return node;
   };
+  const markdown = window.markdownit?.({ html: false, breaks: true });
+  if (markdown) {
+    markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
+    markdown.renderer.rules.table_open = () => '<div class="chat-table-scroll"><table>';
+    markdown.renderer.rules.table_close = () => '</table></div>';
+    markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
+      const link = tokens[index];
+      link.attrSet('rel', 'noopener noreferrer');
+      if (/^(https?:)?\/\//i.test(link.attrGet('href'))) link.attrSet('target', '_blank');
+      return renderer.renderToken(tokens, index, options);
+    };
+  }
+  const speech = window.speechSynthesis;
+  let speaking = null;
+  const icons = {
+    copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+    speak: '<path d="M11 5 6 9H3v6h3l5 4V5Zm4 4a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>',
+    stop: '<rect x="7" y="7" width="10" height="10" rx="2"/>',
+  };
+  const icon = name => '<svg viewBox="0 0 24 24" aria-hidden="true">' + icons[name] + '</svg>';
   const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
   const conversationTitle = message => message.trim().replace(/\s+/g, ' ');
   const savedThreads = () => {
@@ -106,9 +127,9 @@
   }
   restorePreferences(read(preferencesKey));
 
-  function store(row) {
+  function store(row, { touch = true } = {}) {
     if (signedOut) return;
-    row.updated = Date.now();
+    if (touch) row.updated = Date.now();
     row.messages = row.messages.slice(-60);
     local.set(row.id, row);
     save(prefix + row.id, JSON.stringify(row));
@@ -116,6 +137,7 @@
 
   function select(id, { remember = true, focus = false } = {}) {
     if (id !== current) {
+      stopSpeech();
       drafts.set(current, input.value);
       current = id;
       input.value = drafts.get(current) || '';
@@ -123,6 +145,7 @@
     if (remember) save(activeKey, id || '');
     composerMenus.forEach(menu => { menu.open = false; });
     render();
+    if (id) nameConversation(id);
     if (focus) input.focus({ preventScroll: true });
   }
 
@@ -138,6 +161,23 @@
     sendButton.disabled = signedOut || pending.has(current) || !input.value.trim();
   }
 
+  function renderHistory(rows) {
+    for (const list of historyLists) {
+      list.replaceChildren();
+      for (const item of rows) {
+        const button = text('button', item.title, 'chat-thread');
+        button.type = 'button';
+        button.title = item.title;
+        if (item.id === current) button.setAttribute('aria-current', 'true');
+        button.addEventListener('click', () => {
+          select(item.id);
+          log.focus({ preventScroll: true });
+        });
+        list.append(button);
+      }
+    }
+  }
+
   function render() {
     const rows = savedThreads();
     const row = rows.find(item => item.id === current);
@@ -150,30 +190,24 @@
     greeting.hidden = conversation;
     log.hidden = !conversation;
     historyMenu.hidden = $('.chat-history').hidden = !rows.length;
-    for (const list of historyLists) {
-      list.replaceChildren();
-      for (const item of rows) {
-        const button = text('button', item.title, 'chat-thread');
-        button.type = 'button';
-        if (item.id === current) button.setAttribute('aria-current', 'true');
-        button.addEventListener('click', () => {
-          select(item.id);
-          log.focus({ preventScroll: true });
-        });
-        list.append(button);
-      }
-    }
+    renderHistory(rows);
     log.replaceChildren();
     for (const message of row?.messages || []) {
       const block = text('article', '', 'chat-message chat-' + message.role);
       const bubble = text('div', '', 'chat-bubble');
-      bubble.append(text('span', message.role === 'user' ? 'You' : 'Stellar', 'chat-speaker'));
-      bubble.append(text('p', message.content));
+      const content = text('div', '', 'chat-message-text');
+      if (markdown) content.innerHTML = markdown.render(message.content);
+      else {
+        content.setAttribute('data-plain', '');
+        content.append(text('p', message.content));
+      }
+      bubble.append(messageHeader(message, content), content);
       for (const action of message.actions || []) bubble.append(actionCard(row.id, message.id, action));
       if (message.plan) bubble.append(planCard(row.id, message.id, message.plan));
       block.append(bubble);
       log.append(block);
     }
+    refreshSpeechButtons();
     status.textContent = pending.has(current) ? 'Stellar is thinking…' : failed.get(current)?.error || '';
     updateComposer();
     if (conversation) log.scrollTop = follow ? log.scrollHeight : offset;
@@ -196,6 +230,95 @@
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Stellar could not finish this request.');
     return data;
+  }
+
+  function messageHeader(message, content) {
+    const heading = text('header', '', 'chat-message-header');
+    const actions = text('div', '', 'chat-message-actions');
+    const copy = text('button', '', 'chat-message-button');
+    copy.type = 'button';
+    copy.title = 'Copy message';
+    copy.setAttribute('aria-label', copy.title);
+    copy.innerHTML = icon('copy');
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(message.content);
+        status.textContent = 'Message copied.';
+      } catch {
+        status.textContent = 'Select the message text to copy it.';
+      }
+    });
+    actions.append(copy);
+    if (speech && window.SpeechSynthesisUtterance) {
+      const play = text('button', '', 'chat-message-button chat-speak');
+      play.type = 'button';
+      play.dataset.message = message.id;
+      play.addEventListener('click', () => {
+        const active = speaking?.id === message.id;
+        stopSpeech();
+        if (active) return;
+        const words = content.innerText.trim();
+        if (!words) return;
+        const utterance = new SpeechSynthesisUtterance(words);
+        const lang = navigator.language;
+        const voice = speech.getVoices().find(item => item.localService && item.lang === lang);
+        if (voice) utterance.voice = voice;
+        if (lang) utterance.lang = lang;
+        speaking = { id: message.id, utterance };
+        const done = () => {
+          if (speaking?.utterance !== utterance) return;
+          speaking = null;
+          refreshSpeechButtons();
+        };
+        utterance.onend = done;
+        utterance.onerror = () => {
+          if (speaking?.utterance === utterance) status.textContent = 'Read aloud could not start.';
+          done();
+        };
+        refreshSpeechButtons();
+        speech.speak(utterance);
+      });
+      actions.append(play);
+    }
+    heading.append(text('span', message.role === 'user' ? 'You' : 'Stellar', 'chat-speaker'), actions);
+    return heading;
+  }
+
+  function stopSpeech() {
+    if (!speaking) return;
+    speaking = null;
+    speech.cancel();
+    refreshSpeechButtons();
+  }
+
+  function refreshSpeechButtons() {
+    for (const button of log.querySelectorAll('.chat-speak')) {
+      const playing = button.dataset.message === speaking?.id;
+      button.title = playing ? 'Stop reading' : 'Read aloud';
+      button.setAttribute('aria-label', button.title);
+      button.setAttribute('aria-pressed', String(playing));
+      button.innerHTML = icon(playing ? 'stop' : 'speak');
+    }
+  }
+
+  async function nameConversation(id) {
+    const key = prefix + id;
+    const row = thread(id);
+    const opening = row?.messages[0];
+    if (signedOut || row?.titleGenerated || opening?.role !== 'user' || titleJobs.has(key)) return;
+    titleJobs.add(key);
+    try {
+      const { title } = await request('/api/chat/title', { opening: Array.from(opening.content).slice(0, 1000).join('') });
+      const latest = thread(id);
+      if (!signedOut && title && latest && !latest.titleGenerated) {
+        latest.title = title;
+        latest.titleGenerated = true;
+        store(latest, { touch: false });
+        renderHistory(savedThreads());
+      }
+    } catch {} finally {
+      titleJobs.delete(key);
+    }
   }
 
   async function reserve(id, title, series, starts, ends) {
@@ -425,6 +548,7 @@
     }
   });
   top.addEventListener('stellar:task-cache-cleared', () => {
+    stopSpeech();
     signedOut = true;
     local.clear();
     drafts.clear();
@@ -436,6 +560,10 @@
     input.disabled = true;
     sendButton.disabled = true;
   });
+  window.addEventListener('pagehide', stopSpeech);
+  if (mini) window.addEventListener('stellar:mini-chat-close', stopSpeech);
+  window.addEventListener('stellar:visibility', () => { if (window.stellarPageActive?.() === false) stopSpeech(); });
   sampleGreeting();
   render();
+  if (current) nameConversation(current);
 })();

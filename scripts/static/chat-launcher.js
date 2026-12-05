@@ -28,7 +28,10 @@
     dialog.showModal();
     close.focus();
   });
-  dialog.addEventListener('close', () => { if (!launch.hidden) launch.focus({ preventScroll: true }); });
+  dialog.addEventListener('close', () => {
+    frame?.contentWindow?.dispatchEvent(new Event('stellar:mini-chat-close'));
+    if (!launch.hidden) launch.focus({ preventScroll: true });
+  });
   const update = () => {
     launch.hidden = location.pathname === '/chat';
     if (launch.hidden && dialog.open) dialog.close();
