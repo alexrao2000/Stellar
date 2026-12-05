@@ -27,6 +27,7 @@
     return node;
   };
   const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
+  const conversationTitle = message => message.trim().replace(/\s+/g, ' ');
   const savedThreads = () => {
     const threads = new Map(local);
     try {
@@ -34,7 +35,13 @@
         const key = localStorage.key(i);
         if (!key.startsWith(prefix) || key === activeKey || key === preferencesKey) continue;
         const row = JSON.parse(read(key));
-        if (row?.id && Array.isArray(row.messages)) threads.set(row.id, row);
+        if (!row?.id || !Array.isArray(row.messages)) continue;
+        const opening = row.messages[0];
+        if (row.title?.length === 70 && opening?.role === 'user' && typeof opening.content === 'string') {
+          const fullTitle = conversationTitle(opening.content);
+          if (fullTitle.startsWith(row.title)) row.title = fullTitle;
+        }
+        threads.set(row.id, row);
       }
     } catch {}
     return [...threads.values()].sort((a, b) => b.updated - a.updated);
@@ -148,7 +155,6 @@
       for (const item of rows) {
         const button = text('button', item.title, 'chat-thread');
         button.type = 'button';
-        button.title = item.title;
         if (item.id === current) button.setAttribute('aria-current', 'true');
         button.addEventListener('click', () => {
           select(item.id);
@@ -366,7 +372,7 @@
     event.preventDefault();
     const message = input.value.trim();
     if (!message || signedOut || pending.has(current)) return;
-    const row = thread(current) || { id: crypto.randomUUID(), title: message.replace(/\s+/g, ' ').slice(0, 70), messages: [] };
+    const row = thread(current) || { id: crypto.randomUUID(), title: conversationTitle(message), messages: [] };
     const previous = failed.get(row.id);
     if (previous?.message !== message || row.messages.at(-1)?.id !== previous.messageId) {
       row.messages.push({ id: crypto.randomUUID(), role: 'user', content: message });

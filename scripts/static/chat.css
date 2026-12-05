@@ -74,7 +74,7 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
   display: flex; align-items: center; gap: 6px; min-block-size: 44px; padding-inline: 12px;
   border-radius: 24px; background: #202b4366; color: var(--chat-text); font-size: .85rem; font-weight: 600; cursor: pointer;
 }
-.chat-model-menu summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-model-menu summary span { min-inline-size: 0; overflow-wrap: anywhere; }
 #chat-effort-label { color: var(--chat-muted); font-weight: 450; }
 .chat-model-menu > summary:hover, .chat-model-menu[open] > summary { background: var(--chat-raised); }
 .chat-model-panel {
@@ -130,7 +130,7 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
 .chat-threads { display: flex; flex-direction: column; gap: 4px; padding: 4px; overflow: auto; }
 .chat-thread {
   flex: none; background: var(--chat-history-fill);
-  text-align: start; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  min-inline-size: 0; text-align: start; font-weight: 500; white-space: normal; overflow-wrap: anywhere;
 }
 :is(.chat-history, .chat-history-panel) :is(.chat-thread:hover, .chat-thread[aria-current], header button:hover) {
   background: var(--chat-history-highlight);

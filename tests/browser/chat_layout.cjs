@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { chromium, webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const { forecast, hour } = require('../weather_fixture.cjs');
 const base = process.env.STELLAR_TEST_URL || 'http://127.0.0.1:8000';
-const headline = 'Help me plan time to read and take a walk this afternoon.';
+const headline = 'Help me plan time to read and take a walk this afternoon before I meet my friend at the library.';
 const reply = 'There’s room for a walk at 3 PM. I’d leave the time after it open for reading.';
 const planPrompt = 'When can I do my ten-minute run each day?';
 const iso = value => new Date(value * 1000).toISOString();
@@ -151,6 +151,12 @@ async function check(engine, mobile) {
     for (const selector of ['h2', 'header button', '.chat-thread[aria-current]']) {
       assert.notEqual(await history.locator(selector).evaluate(fill), 'rgba(0, 0, 0, 0)', selector);
     }
+    const title = history.getByRole('button', { name: headline, exact: true });
+    assert(await title.evaluate(button => {
+      const selection = document.createRange();
+      selection.selectNodeContents(button);
+      return selection.getClientRects().length > 1 && button.scrollWidth <= button.clientWidth && button.scrollHeight <= button.clientHeight;
+    }), 'The full title wraps inside its history button');
     if (mobile) {
       await snap('history');
       await page.locator('.chat-history-menu summary').click();
@@ -183,6 +189,14 @@ async function check(engine, mobile) {
     await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await state('landing');
     assert.equal(await composer.inputValue(), '');
+    await page.evaluate(opening => {
+      const { scope } = JSON.parse(document.getElementById('chat-boot').textContent);
+      const prefix = 'stellar:chat:' + scope + ':';
+      const key = Object.keys(localStorage).find(key => key.startsWith(prefix) && JSON.parse(localStorage.getItem(key) || 'null')?.title === opening);
+      const row = JSON.parse(localStorage.getItem(key));
+      row.title = opening.slice(0, 70);
+      localStorage.setItem(key, JSON.stringify(row));
+    }, headline);
     await page.reload();
     await state('landing');
     assert.equal(await greeting.isVisible(), true);
