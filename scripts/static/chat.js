@@ -107,9 +107,12 @@
 
   function paintModelLabel() {
     const model = groups.model[selection.model], level = groups.effort[selection.effort];
+    const automatic = selection.model === 'auto';
     $('#chat-model-label').textContent = $('#chat-current-model').textContent = model;
-    $('#chat-effort-label').textContent = $('#chat-effort-value').textContent = level;
-    modelMenu.querySelector('summary').setAttribute('aria-label', 'Model and effort, ' + model + ', ' + level);
+    $('#chat-effort-label').textContent = automatic ? '' : level;
+    $('#chat-effort-value').textContent = automatic ? 'Adaptive effort' : level;
+    modelMenu.querySelector('summary').setAttribute('aria-label', 'Model and effort, ' + model + ', ' + (automatic ? 'Adaptive effort' : level));
+    effort.closest('.chat-effort-track').hidden = effort.disabled = automatic;
     effort.value = effortKeys.indexOf(selection.effort);
     effort.setAttribute('aria-valuetext', level);
     ticks.style.setProperty('--effort-fill', Number(effort.value) / Number(effort.max) * 100 + '%');
@@ -280,7 +283,11 @@
       });
       actions.append(play);
     }
-    heading.append(text('span', message.role === 'user' ? 'You' : 'Stellar', 'chat-speaker'), actions);
+    let speaker = message.role === 'user' ? 'You' : 'Stellar';
+    if (message.route && Object.hasOwn(groups.model, message.route.model) && Object.hasOwn(groups.effort, message.route.effort)) {
+      speaker += ' · ' + groups.model[message.route.model] + ' · ' + groups.effort[message.route.effort];
+    }
+    heading.append(text('span', speaker, 'chat-speaker'), actions);
     return heading;
   }
 
@@ -526,7 +533,7 @@
           slots: result.slots.map(slot => ({ ...slot, id: crypto.randomUUID() })) };
       }
       const fresh = thread(id) || row;
-      fresh.messages.push({ id: crypto.randomUUID(), role: 'assistant', content: data.text, actions: data.actions, plan });
+      fresh.messages.push({ id: crypto.randomUUID(), role: 'assistant', content: data.text, actions: data.actions, plan, route: data.route });
       store(fresh);
     } catch (error) {
       if (signedOut) return;

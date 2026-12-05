@@ -51,7 +51,8 @@ def test_chat_title_uses_a_small_independent_model(monkeypatch, status, candidat
 
 
 @pytest.mark.parametrize(('selection', 'model', 'effort'), [
-    ({}, 'gpt-5.4-mini', 'low'),
+    ({}, 'gpt-6-luna', 'low'),
+    ({'model': 'gpt-5.4-mini'}, 'gpt-5.4-mini', 'low'),
     ({'model': 'gpt-5.4', 'effort': 'high'}, 'gpt-5.4', 'high'),
 ])
 def test_chat_only_returns_proposals(monkeypatch, selection, model, effort):
@@ -108,6 +109,36 @@ def test_chat_rejects_unsupported_selection_before_model_request(monkeypatch, se
         assert response.status_code == 422
 
 
+def test_auto_chat_uses_one_model_with_adaptive_effort_and_a_bounded_fallback(monkeypatch):
+    monkeypatch.setenv('AUTH_ENABLED', 'false')
+    monkeypatch.delenv('VERCEL', raising=False)
+    monkeypatch.setenv('OPENAI_API_KEY', 'fixture')
+    calls = []
+
+    def completion(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        if len(calls) == 2:
+            return httpx.Response(200, json={'output': [], 'incomplete_details': {'reason': 'max_output_tokens'}})
+        return httpx.Response(200, json={'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': 'Reply'}]}]})
+
+    monkeypatch.setattr(chat, 'httpx', SimpleNamespace(
+        Client=lambda **kwargs: httpx.Client(transport=httpx.MockTransport(completion), **kwargs),
+        Timeout=httpx.Timeout, HTTPStatusError=httpx.HTTPStatusError, HTTPError=httpx.HTTPError,
+    ))
+    with TestClient(server.app) as client:
+        history = [{'role': 'user', 'content': 'Where do I see my calendar?'}, {'role': 'assistant', 'content': 'Open Calendar.'}]
+        first = client.post('/api/chat/message', json={'messages': history[:1], 'model': 'auto', 'effort': 'xhigh'})
+        assert first.json()['route'] == {'model': 'gpt-6-luna', 'effort': 'low'}
+        history.append({'role': 'user', 'content': 'Prioritize my tasks around calendar conflicts.'})
+        second = client.post('/api/chat/message', json={'messages': history, 'model': 'auto'})
+        assert second.json()['route'] == {'model': 'gpt-5.4-mini', 'effort': 'low'}
+    assert [(call['model'], call['reasoning']['effort']) for call in calls] == [
+        ('gpt-6-luna', 'low'), ('gpt-6-luna', 'medium'), ('gpt-5.4-mini', 'low'),
+    ]
+    assert calls[1]['input'] == calls[2]['input'] == history
+
+
 def test_chat_calendar_only_sends_busy_times_for_connected_events(monkeypatch):
     request = object()
     interval = {'starts_at': '2026-12-04T15:00:00Z', 'ends_at': '2026-12-04T16:00:00Z', 'all_day': False}
@@ -145,7 +176,8 @@ def test_chat_hands_the_browser_a_typed_calendar_plan(monkeypatch):
         Timeout=httpx.Timeout, HTTPStatusError=httpx.HTTPStatusError, HTTPError=httpx.HTTPError,
     ))
     with TestClient(server.app) as client:
-        response = client.post('/api/chat/message', json={'messages': [{'role': 'user', 'content': 'Find me a run time.'}]})
+        response = client.post('/api/chat/message', json={'model': 'gpt-5.4-mini',
+                               'messages': [{'role': 'user', 'content': 'Find me a run time.'}]})
         assert response.status_code == 200, response.text
         assert response.json() == {'text': '', 'actions': [], 'plan': {
             'task': 'Run', 'duration_seconds': 600, 'start': None, 'days': 3, 'outdoor': True,

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import date, timedelta
 from hashlib import sha256
 from typing import Annotated, Literal
@@ -19,17 +20,20 @@ from .chat_tracing import ChatTrace
 
 router = APIRouter()
 URL = 'https://api.openai.com/v1/responses'
-MODELS = {'gpt-5.4-mini': 'GPT-5.4 mini', 'gpt-5.4': 'GPT-5.4'}
+LUNA = 'gpt-6-luna'
+MINI = 'gpt-5.4-mini'
+MODELS = {'auto': 'Auto', LUNA: 'GPT-6 Luna', MINI: 'GPT-5.4 mini', 'gpt-5.4': 'GPT-5.4'}
 EFFORTS = {
     'low': ('Low', 1500, 20),
     'medium': ('Medium', 2400, 30),
     'high': ('High', 3600, 45),
     'xhigh': ('Extra high', 5500, 60),
 }
-DEFAULT_MODEL = 'gpt-5.4-mini'
+DEFAULT_MODEL = 'auto'
 DEFAULT_EFFORT = 'low'
-TITLE_MODEL = 'gpt-6-luna'
+TITLE_MODEL = LUNA
 TOOL_ROUNDS = 3
+DELIBERATE = re.compile(r'\b(?:prioriti[sz]\w*|reconcil\w*|compar\w*|conflicts?|trade[- ]?offs?|dependencies)\b', re.IGNORECASE)
 Title = Annotated[str, StringConstraints(min_length=1, max_length=160, strip_whitespace=True)]
 
 
@@ -52,6 +56,11 @@ class Conversation(BaseModel):
         if self.model not in MODELS or self.effort not in EFFORTS:
             raise ValueError('Choose a supported model and reasoning effort.')
         return self
+
+
+class ChatOutputLimit(HTTPException):
+    def __init__(self):
+        super().__init__(503, 'The model ran out of room to answer. Try a simpler prompt or lower effort.')
 
 
 class DailyTask(BaseModel):
@@ -154,10 +163,14 @@ def _response_text(output, *, refusals=True):
 
 
 def _token_counts(reply, metrics):
+    usage = reply.get('usage') or {}
     for key in ('input_tokens', 'output_tokens'):
-        count = (reply.get('usage') or {}).get(key)
+        count = usage.get(key)
         if type(count) is int:
             metrics['gen_ai.usage.' + key] = count
+    cached = (usage.get('input_tokens_details') or {}).get('cached_tokens')
+    if type(cached) is int:
+        metrics['gen_ai.usage.cache_read.input_tokens'] = cached
 
 
 def _read(request, args):
@@ -238,23 +251,40 @@ def chat(body: Conversation, request: Request, response: Response, background: B
     token = os.getenv('OPENAI_API_KEY')
     if not token:
         raise HTTPException(503, 'Chat needs an OpenAI API connection.')
-    trace = ChatTrace(body.model, body.effort)
+    automatic = body.model == 'auto'
+    model, effort = body.model, body.effort
+    if automatic:
+        latest = body.messages[-1].content
+        model = LUNA
+        effort = 'medium' if len(latest) > 700 or DELIBERATE.search(latest) else 'low'
+    trace = ChatTrace(model, effort)
     background.add_task(trace.export)
     try:
-        return _reply(body, request, token, trace)
+        with trace.observe('chat.route', 'span', {'langfuse.observation.metadata.mode': 'auto' if automatic else 'manual'}) as route:
+            try:
+                result = _reply(body, request, token, trace, model, effort)
+            except ChatOutputLimit:
+                if not automatic:
+                    raise
+                route['langfuse.observation.metadata.fallback'] = 'output_limit'
+                model, effort = MINI, 'low'
+                result = _reply(body, request, token, trace, model, effort)
+        if automatic:
+            result['route'] = {'model': model, 'effort': effort}
+        return result
     except HTTPException as error:
         trace.failed = True
         return JSONResponse({'detail': error.detail}, status_code=error.status_code,
                             headers={**(error.headers or {}), 'Cache-Control': 'no-store'}, background=background)
 
 
-def _reply(body, request, token, trace):
+def _reply(body, request, token, trace, model, effort):
     from . import server
 
     items = [message.model_dump() for message in body.messages]
     proposals = []
-    _, token_limit, timeout = EFFORTS[body.effort]
-    payload = {'model': body.model, 'reasoning': {'effort': body.effort},
+    _, token_limit, timeout = EFFORTS[effort]
+    payload = {'model': model, 'reasoning': {'effort': effort},
                'instructions': INTRO + f' Today is {server._today()}, timezone {server._app_tz()}.',
                'input': items, 'max_output_tokens': token_limit, 'store': False,
                'include': ['reasoning.encrypted_content'], 'parallel_tool_calls': False, 'tools': TOOLS}
@@ -263,7 +293,8 @@ def _reply(body, request, token, trace):
             if step == TOOL_ROUNDS:
                 payload['tool_choice'] = 'none'
             try:
-                with trace.observe('openai.responses', 'generation', {'gen_ai.request.model': body.model}) as metrics:
+                with trace.observe('openai.responses', 'generation', {'gen_ai.request.model': model,
+                                   'langfuse.observation.metadata.effort': effort}) as metrics:
                     result = client.post(URL, headers={'Authorization': 'Bearer ' + token}, json=payload)
                     result.raise_for_status()
                     reply = result.json()
@@ -281,7 +312,7 @@ def _reply(body, request, token, trace):
             if not calls or step == TOOL_ROUNDS:
                 answer = _response_text(output)
                 if not answer and (reply.get('incomplete_details') or {}).get('reason') == 'max_output_tokens' and not proposals:
-                    raise HTTPException(503, 'The model ran out of room to answer. Try a simpler prompt or lower effort.')
+                    raise ChatOutputLimit()
                 return {'text': (answer or ('Review these proposed changes.' if proposals else 'I could not answer that. Try rephrasing.'))[:3000],
                         'actions': proposals}
             items.extend(output)

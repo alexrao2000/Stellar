@@ -60,7 +60,10 @@ async function check(engine, mobile) {
         if (sends.at(-1).messages.at(-1).content === planPrompt) return route.fulfill({ json: {
           text: '', actions: [], plan: { task: 'Run', duration_seconds: 600, start: null, days: 3, outdoor: true },
         } });
-        return route.fulfill({ json: { text: formattedReply, actions: [] } });
+        const chosen = sends.at(-1).model;
+        return route.fulfill({ json: { text: formattedReply, actions: [],
+          ...(chosen === 'auto' ? { route: { model: 'gpt-6-luna', effort: 'low' } } : {}),
+        } });
       }
       if (url.pathname.startsWith('/api/')) {
         if (url.pathname === '/api/changes') return route.fulfill({ json: { records: '1', definitions: '1', pool: '1' } });
@@ -103,7 +106,11 @@ async function check(engine, mobile) {
     await state('landing');
     await page.locator('.stellar-weather-backdrop .is-current').waitFor();
     await greeting.waitFor();
-    assert.match(await modelLabel.getAttribute('aria-label'), /GPT-5\.4 mini, Low/);
+    assert.match(await modelLabel.getAttribute('aria-label'), /Auto, Adaptive effort/);
+    await modelLabel.click();
+    assert.equal(await modelMenu.getByRole('slider', { name: 'Reasoning effort' }).isVisible(), false);
+    await snap('auto-picker');
+    await modelLabel.click();
     assert(await send.isDisabled(), 'Empty chat cannot be sent');
     assert.equal(await page.locator('.chat-history:visible, .chat-history-menu:visible, [role=log]:visible').count(), 0);
     const emptyHeight = (await composer.boundingBox()).height;
@@ -121,7 +128,7 @@ async function check(engine, mobile) {
     await composer.fill(headline);
     if (mobile) await send.click(); else await composer.press('Enter');
     await firstSend;
-    assert.equal(sends[0].model, 'gpt-5.4-mini');
+    assert.equal(sends[0].model, 'auto');
     assert.equal(sends[0].effort, 'low');
     await state('conversation');
     assert.equal(await greeting.isVisible(), false);
@@ -130,6 +137,7 @@ async function check(engine, mobile) {
     release();
     await page.getByText(reply).waitFor();
     const assistant = page.locator('.chat-assistant').first();
+    assert.match(await assistant.locator('.chat-speaker').textContent(), /GPT-6 Luna · Low/);
     await assistant.getByRole('heading', { name: 'Plan' }).waitFor();
     assert.equal(await assistant.locator('li strong').textContent(), 'Walk first');
     assert.equal(await assistant.getByRole('link', { name: 'Library' }).getAttribute('href'), '/calendar');
