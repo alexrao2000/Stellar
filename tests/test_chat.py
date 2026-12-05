@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 import httpx
 import pytest
 
-from src import chat, server
+from src import chat, chat_tracing, server
 
 
 def test_chat_requires_an_authenticated_request(monkeypatch):
@@ -93,3 +93,54 @@ def test_chat_calendar_only_sends_busy_times_for_connected_events(monkeypatch):
     result = chat._read(request, {'area': 'calendar', 'day': '2026-12-04'})
     assert result['external_busy'] == [interval]
     assert result['stellar'] == [{**interval, 'title': 'Local event'}]
+
+
+def test_chat_hands_the_browser_a_typed_calendar_plan(monkeypatch):
+    monkeypatch.setenv('AUTH_ENABLED', 'false')
+    monkeypatch.delenv('VERCEL', raising=False)
+    monkeypatch.setenv('OPENAI_API_KEY', 'fixture')
+    monkeypatch.setattr(chat, '_read', lambda *_: pytest.fail('The browser planner owns the calendar reads'))
+
+    def completion(request):
+        body = json.loads(request.content)
+        assert any(tool['name'] == 'plan_task' for tool in body['tools'])
+        return httpx.Response(200, json={'output': [{'type': 'function_call', 'name': 'plan_task', 'call_id': 'call_plan',
+            'arguments': json.dumps({'task': 'Run', 'duration_seconds': 600, 'days': 3, 'outdoor': True})}]})
+
+    monkeypatch.setattr(chat, 'httpx', SimpleNamespace(
+        Client=lambda **kwargs: httpx.Client(transport=httpx.MockTransport(completion), **kwargs),
+        Timeout=httpx.Timeout, HTTPStatusError=httpx.HTTPStatusError, HTTPError=httpx.HTTPError,
+    ))
+    with TestClient(server.app) as client:
+        response = client.post('/api/chat/message', json={'messages': [{'role': 'user', 'content': 'Find me a run time.'}]})
+        assert response.status_code == 200, response.text
+        assert response.json() == {'text': '', 'actions': [], 'plan': {
+            'task': 'Run', 'duration_seconds': 600, 'start': None, 'days': 3, 'outdoor': True,
+        }}
+
+
+def test_chat_exports_only_trace_metadata(monkeypatch):
+    monkeypatch.setenv('LANGFUSE_PUBLIC_KEY', 'public-fixture')
+    monkeypatch.setenv('LANGFUSE_SECRET_KEY', 'secret-fixture')
+    monkeypatch.setenv('LANGFUSE_HOST', 'https://trace.example')
+    calls = []
+
+    def export(url, **options):
+        calls.append(options['json'])
+        assert url == 'https://trace.example/api/public/otel/v1/traces'
+        assert options['auth'] == ('public-fixture', 'secret-fixture')
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(chat_tracing.httpx, 'post', export)
+    trace = chat_tracing.ChatTrace('gpt-5.4-mini', 'low')
+    with trace.observe('openai.responses', 'generation', {'gen_ai.request.model': 'gpt-5.4-mini'}) as meta:
+        meta['gen_ai.usage.input_tokens'] = 50
+    with trace.observe('plan_task', 'tool'):
+        pass
+    trace.export()
+    spans = calls[0]['resourceSpans'][0]['scopeSpans'][0]['spans']
+    assert [span['name'] for span in spans] == ['stellar.chat', 'openai.responses', 'plan_task']
+    assert all(span['parentSpanId'] == spans[0]['spanId'] for span in spans[1:])
+    assert {'key': 'gen_ai.usage.input_tokens', 'value': {'intValue': '50'}} in spans[1]['attributes']
+    assert all('input' not in attr['key'] or attr['key'].startswith('gen_ai.usage.')
+               for span in spans for attr in span['attributes'])

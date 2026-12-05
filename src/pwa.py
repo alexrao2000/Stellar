@@ -46,6 +46,7 @@ ASSET_TYPES = {
     "metrics.js": "text/javascript",
     "app.js": "text/javascript",
     "chat.js": "text/javascript",
+    "chat-planner.js": "text/javascript",
     "chat.css": "text/css",
     "chat-launcher.js": "text/javascript",
     "notifications.js": "text/javascript",
@@ -92,7 +93,7 @@ HEAD = """<meta charset="utf-8">
 <link rel="stylesheet" href="/app-assets/space-theme.css?v=2">
 <script src="/app-assets/workspace.js?v=15" defer></script>
 <script src="/app-assets/app.js?v=13" defer></script>
-<link rel="stylesheet" href="/app-assets/chat.css?v=4">
+<link rel="stylesheet" href="/app-assets/chat.css?v=5">
 <script src="/app-assets/chat-launcher.js?v=1" defer></script>"""
 
 RANGE_ASSETS = ("/app-assets/ranges.css?v=10", "/app-assets/ranges.js?v=10")

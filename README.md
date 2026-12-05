@@ -146,6 +146,9 @@ session cookies. Production Vercel deployments require authentication.
 Chat sends recent conversation messages and relevant account details directly
 to OpenAI to answer a question. Conversation history and model preferences stay
 in the current browser. Set the server-side `OPENAI_API_KEY` to enable Chat.
+For metadata-only tracing, set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`.
+Set `LANGFUSE_HOST` if the project's HTTPS origin differs from the default.
+Traces include model, effort, timing, token counts, and tool outcomes.
 
 ## Optional Google Tasks import
 

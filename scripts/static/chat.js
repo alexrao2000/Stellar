@@ -15,7 +15,11 @@
   const pending = new Set();
   const drafts = new Map();
   const failed = new Map();
+  const booking = new Set();
   const dateTime = new Intl.DateTimeFormat([], { timeZone: tz, dateStyle: 'medium', timeStyle: 'short' });
+  const slotDay = new Intl.DateTimeFormat([], { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' });
+  const slotTime = new Intl.DateTimeFormat([], { timeZone: tz, hour: 'numeric', minute: '2-digit' });
+  const slotSeconds = new Intl.DateTimeFormat([], { timeZone: tz, hour: 'numeric', minute: '2-digit', second: '2-digit' });
   const text = (tag, value, css) => {
     const node = document.createElement(tag);
     node.textContent = value;
@@ -45,30 +49,42 @@
 
   const groups = { model: options.models, effort: options.efforts };
   const selection = { ...options.defaults };
+  const chooseModel = $('#chat-choose-model');
+  const effortKeys = Object.keys(groups.effort);
+  const effort = $('#chat-effort');
+  const ticks = $('#chat-effort-ticks');
+  effort.max = effortKeys.length - 1;
+  ticks.append(...effortKeys.map(() => document.createElement('i')));
   const radios = [];
-  for (const [name, choices] of Object.entries(groups)) {
-    const fieldset = $('#chat-' + name + '-options');
-    for (const [value, label] of Object.entries(choices)) {
-      const row = text('label', label);
-      const control = document.createElement('input');
-      control.type = 'radio';
-      control.name = name;
-      control.value = value;
-      row.append(control);
-      fieldset.append(row);
-      radios.push(control);
-      control.addEventListener('change', () => {
-        selection[name] = control.value;
-        save(preferencesKey, JSON.stringify(selection));
-        paintModelLabel();
-      });
-    }
+  for (const [value, label] of Object.entries(groups.model)) {
+    const row = text('label', label);
+    const control = document.createElement('input');
+    control.type = 'radio';
+    control.name = 'model';
+    control.value = value;
+    row.append(control);
+    $('#chat-model-options').append(row);
+    radios.push(control);
+    control.addEventListener('change', () => {
+      selection.model = control.value;
+      save(preferencesKey, JSON.stringify(selection));
+      paintModelLabel();
+    });
   }
+  effort.addEventListener('input', () => {
+    selection.effort = effortKeys[Number(effort.value)];
+    save(preferencesKey, JSON.stringify(selection));
+    paintModelLabel();
+  });
 
   function paintModelLabel() {
-    const label = groups.model[selection.model] + ' · ' + groups.effort[selection.effort];
-    $('#chat-model-label').textContent = label;
-    modelMenu.querySelector('summary').setAttribute('aria-label', 'Model and effort, ' + label);
+    const model = groups.model[selection.model], level = groups.effort[selection.effort];
+    $('#chat-model-label').textContent = $('#chat-current-model').textContent = model;
+    $('#chat-effort-label').textContent = $('#chat-effort-value').textContent = level;
+    modelMenu.querySelector('summary').setAttribute('aria-label', 'Model and effort, ' + model + ', ' + level);
+    effort.value = effortKeys.indexOf(selection.effort);
+    effort.setAttribute('aria-valuetext', level);
+    ticks.style.setProperty('--effort-fill', Number(effort.value) / Number(effort.max) * 100 + '%');
   }
 
   function restorePreferences(value) {
@@ -78,7 +94,7 @@
       const selected = preferences?.[name];
       selection[name] = Object.hasOwn(choices, selected) ? selected : options.defaults[name];
     }
-    radios.forEach(control => { control.checked = selection[control.name] === control.value; });
+    radios.forEach(control => { control.checked = selection.model === control.value; });
     paintModelLabel();
   }
   restorePreferences(read(preferencesKey));
@@ -148,6 +164,7 @@
       bubble.append(text('span', message.role === 'user' ? 'You' : 'Stellar', 'chat-speaker'));
       bubble.append(text('p', message.content));
       for (const action of message.actions || []) bubble.append(actionCard(row.id, message.id, action));
+      if (message.plan) bubble.append(planCard(row.id, message.id, message.plan));
       block.append(bubble);
       log.append(block);
     }
@@ -173,6 +190,86 @@
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Stellar could not finish this request.');
     return data;
+  }
+
+  async function reserve(id, title, series, starts, ends) {
+    await request('/api/calendar/events', { id, title, task_title: title, task_series_id: series,
+      kind: 'task', starts_at: starts, ends_at: ends });
+    save('stellar:calendar:changed', Date.now() + ':' + id);
+  }
+
+  function slotLabel(slot) {
+    const start = new Date(slot.start * 1000), end = new Date(slot.end * 1000);
+    const time = slot.start % 60 || slot.end % 60 ? slotSeconds : slotTime;
+    const date = slotDay.format(start);
+    return date + ' · ' + time.formatRange(start, end) + (date === slotDay.format(end) ? '' : ' ' + slotDay.format(end));
+  }
+
+  function planCard(threadId, messageId, plan) {
+    const group = text('div', '', 'chat-plan');
+    if (plan.href) {
+      const link = text('a', plan.href === '/tasks' ? 'Open Settings' : 'Open Calendar', 'chat-button');
+      link.href = plan.href === '/tasks' ? '/tasks' : '/calendar';
+      link.target = '_top';
+      group.append(link);
+    }
+    if (!plan.slots.length) return group;
+    if (plan.provisional) group.append(text('p', 'Provisional · Some connected calendars couldn’t sync.', 'chat-plan-meta'));
+    const list = text('ul', '', 'chat-plan-slots');
+    for (const slot of plan.slots) {
+      const item = text('li', '', 'chat-plan-slot');
+      const main = text('div', '', 'chat-plan-details');
+      main.append(text('strong', slotLabel(slot)));
+      if (Number.isFinite(slot.rain)) main.append(text('small', `${slot.rain}% rain chance`, 'chat-plan-meta'));
+      item.append(main);
+      const label = slot.saved ? 'Added' : slot.start <= Date.now() / 1000 ? 'Time passed' :
+        plan.slots.some(other => other.saved && other.day === slot.day) ? 'Day booked' : '';
+      if (label) item.append(text('span', label, 'chat-plan-meta'));
+      else {
+        const button = text('button', 'Add to Calendar', 'chat-button');
+        button.type = 'button';
+        button.setAttribute('aria-label', 'Add ' + slot.taskTitle + ' to Calendar · ' + slotLabel(slot));
+        button.disabled = booking.has(slot.id);
+        const feedback = text('p', '', 'chat-plan-error');
+        feedback.setAttribute('role', 'status');
+        item.append(button, feedback);
+        button.addEventListener('click', async () => {
+          if (signedOut || booking.has(slot.id)) return;
+          booking.add(slot.id);
+          button.disabled = true;
+          feedback.textContent = 'Checking availability…';
+          try {
+            const { planTask } = await import('/app-assets/chat-planner.js?v=1');
+            const checked = await planTask(plan.query, tz, slot);
+            if (signedOut) return;
+            if (!checked.alreadySaved) {
+              if (checked.provisional) throw new Error('All connected calendars need to sync before adding this time.');
+              if (!checked.slots.some(option => option.start === slot.start && option.end === slot.end &&
+                  option.taskSeriesId === slot.taskSeriesId && option.taskTitle === slot.taskTitle)) {
+                throw new Error('That time is no longer recommended. Ask for updated times.');
+              }
+              await reserve(slot.id, slot.taskTitle, slot.taskSeriesId,
+                new Date(slot.start * 1000).toISOString(), new Date(slot.end * 1000).toISOString());
+            }
+            const row = thread(threadId);
+            const saved = row?.messages.find(message => message.id === messageId)?.plan?.slots.find(option => option.id === slot.id);
+            if (saved && !signedOut) {
+              saved.saved = true;
+              store(row);
+              render();
+            }
+          } catch (error) {
+            feedback.textContent = error.message;
+            button.disabled = signedOut;
+          } finally {
+            booking.delete(slot.id);
+          }
+        });
+      }
+      list.append(item);
+    }
+    group.append(list);
+    return group;
   }
 
   function actionCard(id, messageId, action) {
@@ -207,9 +304,7 @@
           await request('/api/day/' + encodeURIComponent(action.day) + '/report',
             { title: action.title, state: action.state, expected_state: action.expected_state });
         } else if (action.kind === 'reserve') {
-          await request('/api/calendar/events', { id: action.id, title: action.title, task_title: action.title, task_series_id: action.series_id,
-            kind: 'task', starts_at: action.starts_at, ends_at: action.ends_at });
-          save('stellar:calendar:changed', Date.now() + ':' + action.id);
+          await reserve(action.id, action.title, action.series_id, action.starts_at, action.ends_at);
         } else throw new Error('This change is unavailable.');
         window.stellarRecordsChanged?.();
         update('Applied');
@@ -240,6 +335,7 @@
     });
     menu.addEventListener('toggle', () => {
       if (menu.open) composerMenus.filter(other => other !== menu).forEach(other => { other.open = false; });
+      else if (menu === modelMenu) chooseModel.open = false;
     });
   }
   document.addEventListener('pointerdown', event => {
@@ -283,14 +379,25 @@
     select(id, { focus: true });
     log.scrollTop = log.scrollHeight;
     try {
-      const messages = row.messages.slice(-16).map(({ role, content, actions }) => {
-        const history = (actions || []).map(action => description(action) + ' (' + (action.result || 'proposed') + ')').join('\n');
+      const messages = row.messages.slice(-16).map(({ role, content, actions, plan }) => {
+        const history = [...(actions || []).map(action => description(action) + ' (' + (action.result || 'proposed') + ')'),
+          ...(plan?.slots || []).map(slot => slotLabel(slot) + (slot.saved ? ' (added to Calendar)' : ' (suggested)'))].join('\n');
         return { role, content: (history ? content + '\n' + history : content).slice(0, 3000) };
       });
       const data = await request('/api/chat/message', { messages, ...selection });
       if (signedOut) return;
+      let plan;
+      if (data.plan) {
+        if (current === id) status.textContent = 'Checking your schedule…';
+        const { planTask } = await import('/app-assets/chat-planner.js?v=1');
+        const result = await planTask(data.plan, tz);
+        if (signedOut) return;
+        data.text = result.text;
+        plan = { query: data.plan, href: result.href, provisional: result.provisional,
+          slots: result.slots.map(slot => ({ ...slot, id: crypto.randomUUID() })) };
+      }
       const fresh = thread(id) || row;
-      fresh.messages.push({ id: crypto.randomUUID(), role: 'assistant', content: data.text, actions: data.actions });
+      fresh.messages.push({ id: crypto.randomUUID(), role: 'assistant', content: data.text, actions: data.actions, plan });
       store(fresh);
     } catch (error) {
       if (signedOut) return;

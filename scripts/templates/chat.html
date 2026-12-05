@@ -33,12 +33,20 @@
           </details>
           <details class="chat-model-menu" id="chat-model-menu">
             <summary aria-label="Model and effort">
-              <span id="chat-model-label"></span>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              <span id="chat-model-label"></span><span id="chat-effort-label"></span>
             </summary>
             <div class="chat-model-panel">
-              <fieldset id="chat-model-options"><legend>Model</legend></fieldset>
-              <fieldset id="chat-effort-options"><legend>Reasoning effort</legend></fieldset>
+              <header>
+                <output for="chat-effort" id="chat-effort-value"></output>
+                <details id="chat-choose-model">
+                  <summary><span id="chat-current-model"></span><span aria-hidden="true">›</span></summary>
+                  <fieldset id="chat-model-options"><legend class="chat-sr">Model</legend></fieldset>
+                </details>
+              </header>
+              <div class="chat-effort-track">
+                <div id="chat-effort-ticks" aria-hidden="true"></div>
+                <input type="range" id="chat-effort" aria-label="Reasoning effort" min="0" step="1">
+              </div>
             </div>
           </details>
           <button class="chat-button chat-icon chat-send" type="submit" aria-label="Send" title="Send" disabled>
@@ -51,4 +59,4 @@
   </section>
 </main>
 <script id="chat-boot" type="application/json">__BOOTSTRAP__</script>
-<script src="/app-assets/chat.js?v=3" defer></script>
+<script src="/app-assets/chat.js?v=4" defer></script>

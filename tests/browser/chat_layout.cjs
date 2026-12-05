@@ -5,6 +5,8 @@ const { forecast, hour } = require('../weather_fixture.cjs');
 const base = process.env.STELLAR_TEST_URL || 'http://127.0.0.1:8000';
 const headline = 'Help me plan time to read and take a walk this afternoon.';
 const reply = 'There’s room for a walk at 3 PM. I’d leave the time after it open for reading.';
+const planPrompt = 'When can I do my ten-minute run each day?';
+const iso = value => new Date(value * 1000).toISOString();
 
 async function check(engine, mobile) {
   const browser = await ({ chromium, webkit })[engine].launch(engine === 'chromium' && process.env.CHROMIUM_EXECUTABLE
@@ -25,7 +27,8 @@ async function check(engine, mobile) {
       localStorage.setItem('stellar:weather:place', JSON.stringify({ name: 'Demo City', latitude: 10, longitude: 20 }));
       localStorage.setItem('stellar:weather:forecast', JSON.stringify({ key: '10,20', at, data }));
     }, { data: forecast(0), at: hour(12) * 1000 });
-    let release, failNext = false;
+    let release, failNext = false, nextDayBusy = false;
+    const bookings = [];
     const firstReply = new Promise(resolve => { release = resolve; });
     await context.route('**/*', async route => {
       const url = new URL(route.request().url());
@@ -37,13 +40,34 @@ async function check(engine, mobile) {
           failNext = false;
           return route.fulfill({ status: 503, json: { detail: 'Try again in a moment.' } });
         }
+        if (sends.at(-1).messages.at(-1).content === planPrompt) return route.fulfill({ json: {
+          text: '', actions: [], plan: { task: 'Run', duration_seconds: 600, start: null, days: 3, outdoor: true },
+        } });
         return route.fulfill({ json: { text: reply, actions: [] } });
       }
       if (url.pathname.startsWith('/api/')) {
         if (url.pathname === '/api/changes') return route.fulfill({ json: { records: '1', definitions: '1', pool: '1' } });
-        if (url.pathname === '/api/calendar/events') return route.fulfill({ json: { events: [] } });
-        if (url.pathname === '/api/calendar/task-planning') return route.fulfill({ json: { tasks: [] } });
-        if (url.pathname === '/api/calendar/external-events') return route.fulfill({ json: { events: [], complete: true, connections: [] } });
+        if (url.pathname === '/api/calendar/events') {
+          if (route.request().method() === 'POST') {
+            const event = route.request().postDataJSON(); bookings.push(event);
+            return route.fulfill({ json: event });
+          }
+          return route.fulfill({ json: { events: bookings } });
+        }
+        if (url.pathname === '/api/range') return route.fulfill({ json: { days: {
+          '2026-11-16': [{ title: 'Run', is_completed: true }],
+          '2026-11-17': [{ title: 'Run', is_completed: false }],
+          '2026-11-18': [{ title: 'Run', is_completed: false }],
+        } } });
+        if (url.pathname === '/api/calendar/task-planning') return route.fulfill({ json: { tasks: [{ title: 'Run', titles: ['Run'],
+          series_id: 42, starts_on: '2026-11-01', rule: { enabled: true, duration_minutes: 15, earliest: 480, latest: 780,
+            buffer_minutes: 0, max_rain_percent: 30, max_wind_kph: 40, min_temperature_c: 2, max_temperature_c: 30 },
+        }] } });
+        if (url.pathname === '/api/calendar/external-events') return route.fulfill({ json: {
+          events: [{ id: 'busy', starts_at: iso(hour(8, 1)), ends_at: iso(hour(11, 1)), title: 'Busy' },
+            ...(nextDayBusy ? [{ id: 'new-conflict', title: 'Busy', starts_at: iso(hour(8, 2)), ends_at: iso(hour(13, 2)) }] : [])],
+          complete: true, connections: [],
+        } });
         return route.fulfill({ json: [] });
       }
       return route.continue();
@@ -53,7 +77,7 @@ async function check(engine, mobile) {
     const composer = page.getByRole('textbox', { name: 'Message' });
     const send = page.getByRole('button', { name: 'Send', exact: true });
     const modelMenu = page.locator('#chat-model-menu');
-    const modelLabel = modelMenu.locator('summary');
+    const modelLabel = modelMenu.locator(':scope > summary');
     const greeting = page.locator('#chat-greeting');
     const state = value => page.locator('.stellar-chat[data-chat-view=' + value + ']').waitFor();
     const snap = async state => {
@@ -62,7 +86,7 @@ async function check(engine, mobile) {
     await state('landing');
     await page.locator('.stellar-weather-backdrop .is-current').waitFor();
     await greeting.waitFor();
-    assert.match(await modelLabel.textContent(), /GPT-5\.4 mini · Low/);
+    assert.match(await modelLabel.getAttribute('aria-label'), /GPT-5\.4 mini, Low/);
     assert(await send.isDisabled(), 'Empty chat cannot be sent');
     assert.equal(await page.locator('.chat-history:visible, .chat-history-menu:visible, [role=log]:visible').count(), 0);
     const emptyHeight = (await composer.boundingBox()).height;
@@ -134,13 +158,16 @@ async function check(engine, mobile) {
 
     await modelLabel.click();
     await snap('model-picker');
+    await modelMenu.locator('#chat-choose-model summary').click();
     const stronger = modelMenu.getByRole('radio', { name: 'GPT-5.4', exact: true });
-    const higher = modelMenu.getByRole('radio', { name: 'High', exact: true });
+    const slider = modelMenu.getByRole('slider', { name: 'Reasoning effort' });
     await stronger.check();
-    await higher.check();
-    await higher.press('Escape');
-    assert.equal(await higher.isVisible(), false);
-    assert.match(await modelLabel.textContent(), /GPT-5\.4 · High/);
+    await slider.press('End');
+    await slider.press('ArrowLeft');
+    assert.equal(await slider.getAttribute('aria-valuetext'), 'High');
+    await slider.press('Escape');
+    assert.equal(await slider.isVisible(), false);
+    assert.match(await modelLabel.getAttribute('aria-label'), /GPT-5\.4, High/);
 
     failNext = true;
     await composer.fill('What time should I start?');
@@ -159,19 +186,38 @@ async function check(engine, mobile) {
     await page.reload();
     await state('landing');
     assert.equal(await greeting.isVisible(), true);
-    assert.match(await modelLabel.textContent(), /GPT-5\.4 · High/);
+    assert.match(await modelLabel.getAttribute('aria-label'), /GPT-5\.4, High/);
 
     if (mobile) await page.locator('.chat-history-menu summary').click();
     await page.getByRole('button', { name: headline, exact: true }).click();
     await state('conversation');
     await page.getByText(reply).first().waitFor();
+    await composer.fill(planPrompt);
+    await send.click();
+    await page.getByText(/Run is already recorded today/).waitFor();
+    const slots = page.locator('.chat-plan-slot');
+    assert.equal(await slots.count(), 2);
+    assert.match(await slots.first().textContent(), /Nov 17/);
+    assert.match(await slots.last().textContent(), /Nov 18/);
+    assert.equal(bookings.length, 0);
+    await snap('recommendation');
+    await slots.first().getByRole('button', { name: /Add Run to Calendar/ }).click();
+    await slots.first().getByText('Added', { exact: true }).waitFor();
+    assert.equal(bookings.length, 1);
+    assert.equal(bookings[0].task_series_id, 42);
+    assert(Date.parse(bookings[0].starts_at) >= hour(11, 1) * 1000);
+    assert.equal(Date.parse(bookings[0].ends_at) - Date.parse(bookings[0].starts_at), 600000);
+    nextDayBusy = true;
+    await slots.last().getByRole('button', { name: /Add Run to Calendar/ }).click();
+    await slots.last().getByText(/no longer recommended/).waitFor();
+    assert.equal(bookings.length, 1);
     if (mobile) await page.locator('.nav-toggle').click();
     await page.locator('.sidenav a[href^="/calendar"]').click();
     await page.waitForURL('**/calendar');
     await page.getByRole('button', { name: 'Open mini chat' }).click();
     const mini = page.frameLocator('iframe[title="Mini chat"]');
     await mini.getByText(reply).first().waitFor();
-    assert.match(await mini.locator('#chat-model-menu summary').textContent(), /GPT-5\.4 · High/);
+    assert.match(await mini.locator('#chat-model-menu > summary').getAttribute('aria-label'), /GPT-5\.4, High/);
     assert.deepEqual(errors, []);
     console.log(`${engine}: landing, first-send transition, history, retry and mini chat passed`);
   } finally {
