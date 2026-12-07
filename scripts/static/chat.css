@@ -152,7 +152,8 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
   }
   @keyframes chat-thread-pan {
     0%, 14% { transform: translateX(0); }
-    72%, 100% { transform: translateX(calc(-1 * var(--chat-thread-distance))); }
+    72%, 86% { transform: translateX(calc(-1 * var(--chat-thread-distance))); }
+    100% { transform: translateX(-100%); }
   }
   @keyframes chat-thread-edge {
     0%, 68% { --chat-thread-fade: 16px; }

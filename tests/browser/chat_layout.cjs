@@ -213,11 +213,13 @@ async function check(engine, mobile) {
         return [transform === 'none' ? 0 : new DOMMatrix(transform).m41,
           parseFloat(getComputedStyle(edge).getPropertyValue('--chat-thread-fade'))];
       };
-      return { distance: label.offsetWidth - edge.clientWidth, start: move(.1), end: move(.8), loop: move(1.1) };
+      return { distance: label.offsetWidth - edge.clientWidth, start: move(.1), end: move(.8),
+        exit: move(.99), loop: move(1.1) };
     });
     assert(pan, 'Overflowing titles pan when motion is enabled');
     assert.deepEqual(pan.start, [0, 16]);
     assert.deepEqual(pan.end, [-pan.distance, 0]);
+    assert(pan.exit[0] < pan.end[0] && pan.exit[1] === 0, 'The title continues off the left edge before restarting');
     assert.deepEqual(pan.loop, [0, 16]);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     releaseTitle();
