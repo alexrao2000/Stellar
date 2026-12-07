@@ -196,11 +196,30 @@ async function check(engine, mobile) {
       assert.notEqual(await history.locator(selector).evaluate(fill), 'rgba(0, 0, 0, 0)', selector);
     }
     const title = history.getByRole('button', { name: headline, exact: true });
-    assert(await title.evaluate(button => {
-      const style = getComputedStyle(button);
-      return style.textOverflow === 'clip' && style.whiteSpace === 'nowrap' && button.scrollWidth > button.clientWidth;
-    }), 'The full fallback title clips on one line without an ellipsis');
+    const viewport = title.locator('.chat-thread-viewport[data-overflow]');
+    await viewport.waitFor();
     assert.equal(await title.getAttribute('title'), headline);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const pan = await viewport.evaluate(edge => {
+      const label = edge.firstElementChild;
+      const animations = [...edge.getAnimations(), ...label.getAnimations()];
+      if (animations.length !== 2) return null;
+      const move = fraction => {
+        animations.forEach(animation => {
+          animation.pause();
+          animation.currentTime = fraction * animation.effect.getTiming().duration;
+        });
+        const transform = getComputedStyle(label).transform;
+        return [transform === 'none' ? 0 : new DOMMatrix(transform).m41,
+          parseFloat(getComputedStyle(edge).getPropertyValue('--chat-thread-fade'))];
+      };
+      return { distance: label.offsetWidth - edge.clientWidth, start: move(.1), end: move(.8), loop: move(1.1) };
+    });
+    assert(pan, 'Overflowing titles pan when motion is enabled');
+    assert.deepEqual(pan.start, [0, 16]);
+    assert.deepEqual(pan.end, [-pan.distance, 0]);
+    assert.deepEqual(pan.loop, [0, 16]);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     releaseTitle();
     await history.getByRole('button', { name: shortTitle, exact: true }).waitFor();
     assert.deepEqual(titles, [{ opening: headline }]);

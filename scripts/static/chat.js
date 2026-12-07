@@ -164,13 +164,30 @@
     sendButton.disabled = signedOut || pending.has(current) || !input.value.trim();
   }
 
+  const titleMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const titleSizes = new ResizeObserver(entries => {
+    for (const { target } of entries) {
+      const distance = target.firstElementChild.offsetWidth - target.clientWidth;
+      const overflow = target.clientWidth > 0 && distance > 0;
+      target.toggleAttribute('data-overflow', overflow);
+      target.parentElement.title = overflow && titleMotion.matches ? target.textContent : '';
+      if (!overflow) continue;
+      target.style.setProperty('--chat-thread-distance', distance + 'px');
+      target.style.setProperty('--chat-thread-pan-time', Math.min(14, Math.max(3.5, distance / 22)) + 's');
+    }
+  });
+
   function renderHistory(rows) {
+    titleSizes.disconnect();
     for (const list of historyLists) {
       list.replaceChildren();
       for (const item of rows) {
-        const button = text('button', item.title, 'chat-thread');
+        const button = text('button', '', 'chat-thread');
         button.type = 'button';
-        button.title = item.title;
+        const viewport = text('span', '', 'chat-thread-viewport');
+        viewport.append(text('span', item.title, 'chat-thread-label'));
+        button.append(viewport);
+        titleSizes.observe(viewport);
         if (item.id === current) button.setAttribute('aria-current', 'true');
         button.addEventListener('click', () => {
           select(item.id);
@@ -562,6 +579,7 @@
     failed.clear();
     log.replaceChildren();
     historyLists.forEach(list => list.replaceChildren());
+    titleSizes.disconnect();
     modelMenu.hidden = true;
     input.value = '';
     input.disabled = true;

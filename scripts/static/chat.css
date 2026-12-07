@@ -132,12 +132,37 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
 .chat-threads { display: flex; flex-direction: column; gap: 4px; padding: 4px; overflow: auto; }
 .chat-thread {
   flex: none; background: var(--chat-history-fill);
-  min-inline-size: 0; text-align: start; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: clip;
+  min-inline-size: 0; text-align: start; font-size: .9rem; font-weight: 400;
+}
+.chat-thread-viewport { display: block; overflow: hidden; white-space: nowrap; }
+.chat-thread-label { display: block; inline-size: max-content; }
+@property --chat-thread-fade {
+  syntax: '<length>'; inherits: false; initial-value: 16px;
+}
+.chat-thread-viewport[data-overflow] {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--chat-thread-fade, 16px)), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--chat-thread-fade, 16px)), transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chat-thread:is(:hover,:focus-visible,[aria-current]) .chat-thread-viewport[data-overflow] {
+    animation: chat-thread-edge var(--chat-thread-pan-time) linear infinite;
+  }
+  .chat-thread:is(:hover,:focus-visible,[aria-current]) .chat-thread-viewport[data-overflow] .chat-thread-label {
+    animation: chat-thread-pan var(--chat-thread-pan-time) linear infinite;
+  }
+  @keyframes chat-thread-pan {
+    0%, 14% { transform: translateX(0); }
+    72%, 100% { transform: translateX(calc(-1 * var(--chat-thread-distance))); }
+  }
+  @keyframes chat-thread-edge {
+    0%, 68% { --chat-thread-fade: 16px; }
+    72%, 100% { --chat-thread-fade: 0px; }
+  }
 }
 :is(.chat-history, .chat-history-panel) :is(.chat-thread:hover, .chat-thread[aria-current], header button:hover) {
   background: var(--chat-history-highlight);
 }
-.chat-thread[aria-current] { border-color: #c5d4f3a3; font-weight: 650; }
+.chat-thread[aria-current] { border-color: #c5d4f3a3; font-weight: 500; }
 .chat-history-menu { flex: none; }
 :is(.chat-history-menu, .chat-model-menu) summary { list-style: none; }
 :is(.chat-history-menu, .chat-model-menu) summary::-webkit-details-marker { display: none; }
