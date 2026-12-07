@@ -44,6 +44,8 @@ ASSET_TYPES = {
     "calendar.css": "text/css",
     "navigation.css": "text/css",
     "metrics.js": "text/javascript",
+    "metric-notes.js": "text/javascript",
+    "metric-notes.css": "text/css",
     "app.js": "text/javascript",
     "chat.js": "text/javascript",
     "markdown-it.min.js": "text/javascript",

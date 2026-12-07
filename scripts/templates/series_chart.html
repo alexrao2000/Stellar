@@ -190,7 +190,7 @@ footer.foot b { color: var(--ink); font-weight: 600; }
   </div>
 
   <footer class="foot">
-    <b>Read-only.</b> Rendered from <span class="mono">task_history</span> &mdash; <span class="mono" id="f-count"></span> <span id="f-noun">entries</span>, <span class="mono" id="f-range"></span>.
+    <span class="mono" id="f-count"></span> <span id="f-noun">entries</span>, <span class="mono" id="f-range"></span>.
   </footer>
 </div>
 
@@ -301,6 +301,9 @@ footer.foot b { color: var(--ink); font-weight: 600; }
   var ctx = cv.getContext('2d');
   var tip = document.getElementById('tip');
   var range = 0, view = ALL, avgLine = movingAvg(ALL), geo = null, hoverIdx = -1;
+  var annotations = [], pins = [];
+
+  window.stellarMetricNotes = function (rows) { annotations = rows; draw(); };
 
   function css(name) {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -356,6 +359,27 @@ footer.foot b { color: var(--ink); font-weight: 600; }
       return padT + (flip ? f : 1 - f) * ih;
     }
     geo = { X: X, Y: Y, padL: padL, iw: iw, t0: t0, t1: t1 };
+
+    pins = [];
+    annotations.forEach(function (note) {
+      var start = Date.parse(note.start_day + 'T00:00:00Z');
+      var end = Date.parse(note.end_day + 'T00:00:00Z');
+      if (end < t0 || start > t1) return;
+      var x = X(Math.max(t0, start));
+      var right = X(Math.min(t1, end));
+      ctx.save();
+      ctx.fillStyle = cTr;
+      ctx.globalAlpha = .16;
+      if (right > x) ctx.fillRect(x, padT, right - x, ih);
+      ctx.globalAlpha = .58;
+      ctx.strokeStyle = cTr;
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, h - padB); ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.moveTo(x, 3); ctx.lineTo(x + 5, 8); ctx.lineTo(x, 13); ctx.lineTo(x - 5, 8); ctx.fill();
+      ctx.restore();
+      pins.push({ x: x, id: note.id });
+    });
 
     /* y grid */
     ctx.font = '11px ui-monospace, Menlo, monospace';
@@ -450,9 +474,21 @@ footer.foot b { color: var(--ink); font-weight: 600; }
     tip.style.top = Math.max(4, Math.min(py - th / 2, host.height - th - 4)) + 'px';
   }
   function hideTip() { hoverIdx = -1; tip.classList.remove('on'); draw(); }
+  function nearbyPin(event) {
+    return event.offsetY <= 20 && pins.find(function (p) { return Math.abs(p.x - event.offsetX) <= 14; });
+  }
 
   cv.addEventListener('pointerdown', function (e) { showTip(e.clientX); });
-  cv.addEventListener('pointermove', function (e) { showTip(e.clientX); });
+  cv.addEventListener('click', function (e) {
+    if (!BOOT.embedded || window === parent) return;
+    var pin = nearbyPin(e);
+    if (pin) parent.stellarOpenMetricNote?.(pin.id, window);
+    else if (hoverIdx >= 0) parent.stellarMetricNoteDay?.(view[hoverIdx].d, window);
+  });
+  cv.addEventListener('pointermove', function (e) {
+    showTip(e.clientX);
+    cv.style.cursor = nearbyPin(e) ? 'pointer' : '';
+  });
   cv.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') hideTip(); });
   cv.addEventListener('pointercancel', hideTip);
   document.addEventListener('pointerdown', function (e) { if (e.target !== cv) hideTip(); });
@@ -462,6 +498,7 @@ footer.foot b { color: var(--ink); font-weight: 600; }
     var i = hoverIdx < 0 ? view.length - 1 : hoverIdx + (e.key === 'ArrowLeft' ? -1 : 1);
     i = Math.max(0, Math.min(view.length - 1, i));
     showTip(cv.getBoundingClientRect().left + geo.X(view[i].t));
+    if (BOOT.embedded && window !== parent) parent.stellarMetricNoteDay?.(view[i].d, window);
   });
 
   Array.prototype.forEach.call(document.querySelectorAll('.seg button'), function (b) {

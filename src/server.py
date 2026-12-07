@@ -40,7 +40,7 @@ from .pwa import ASSETS, INSTALL_BUTTON, PUBLIC_PATHS as PWA_PUBLIC_PATHS, RANGE
 from .postgrest import PostgrestError
 from .read import read_rows
 from .web_auth import AuthError, AuthSession, web_auth
-from . import calendar_connections, calendar_schedule, chat, reminders, task_planning, weather
+from . import calendar_connections, calendar_schedule, chat, metric_annotations, reminders, task_planning, weather
 
 log = logging.getLogger("cal-task-sync")
 
@@ -80,6 +80,7 @@ app.include_router(calendar_schedule.router)
 app.include_router(calendar_connections.router)
 app.include_router(task_planning.router)
 app.include_router(chat.router)
+app.include_router(metric_annotations.router)
 
 
 @app.exception_handler(PostgrestError)
