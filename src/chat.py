@@ -11,11 +11,12 @@ from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, TypeAdapter, ValidationError, model_validator
 
 from .calendar_connections import external_events, owner
 from .calendar_schedule import events
+from .chat_speech import SpeechUnavailable, read_speech
 from .chat_tracing import ChatTrace
 
 router = APIRouter()
@@ -252,19 +253,16 @@ async def chat_speech(body: SpeechText, request: Request):
     token = os.getenv('OPENAI_API_KEY')
     if not token:
         raise HTTPException(503, 'Read aloud needs an OpenAI connection.')
-    payload = {
-        'model': 'gpt-4o-mini-tts', 'voice': 'marin', 'response_format': 'mp3', 'input': body.text,
-        'instructions': ('Read the text as written in its original language. Use a relaxed, conversational delivery, '
-                         'natural phrasing, and brief pauses between paragraphs and list items.'),
-    }
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(45, connect=5)) as client:
-            result = await client.post('https://api.openai.com/v1/audio/speech',
-                                       headers={'Authorization': 'Bearer ' + token}, json=payload)
-            result.raise_for_status()
-    except httpx.HTTPError:
+        audio = await read_speech(body.text, token)
+    except SpeechUnavailable:
         raise HTTPException(503, 'The AI voice is unavailable right now. Try again in a moment.') from None
-    return Response(result.content, media_type='audio/mpeg', headers={'Cache-Control': 'private, no-store'})
+
+    async def chunks():
+        for offset in range(0, len(audio), 65536):
+            yield audio[offset:offset + 65536]
+
+    return StreamingResponse(chunks(), media_type='audio/wav', headers={'Cache-Control': 'private, no-store'})
 
 
 @router.post('/api/chat/message', response_model=None)

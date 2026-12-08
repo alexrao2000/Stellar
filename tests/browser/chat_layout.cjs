@@ -49,7 +49,7 @@ async function check(engine, mobile) {
       if (url.origin !== base) return route.abort();
       if (url.pathname === '/api/chat/speech') {
         speech.push(route.request().postDataJSON().text);
-        return route.fulfill({ contentType: 'audio/mpeg', body: 'fixture-audio' });
+        return route.fulfill({ contentType: 'audio/wav', body: 'fixture-audio' });
       }
       if (url.pathname === '/api/chat/title') {
         titles.push(route.request().postDataJSON());

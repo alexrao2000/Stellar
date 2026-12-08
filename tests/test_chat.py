@@ -1,12 +1,16 @@
+from base64 import b64encode
+from contextlib import asynccontextmanager
+from io import BytesIO
 import json
 from types import SimpleNamespace
+import wave
 
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 import httpx
 import pytest
 
-from src import chat, chat_tracing, server
+from src import chat, chat_speech, chat_tracing, server
 
 
 def test_chat_requires_an_authenticated_request(monkeypatch):
@@ -28,29 +32,42 @@ def test_read_aloud_returns_private_audio(monkeypatch, provider_status):
     monkeypatch.setenv('AUTH_ENABLED', 'false')
     monkeypatch.delenv('VERCEL', raising=False)
     monkeypatch.setenv('OPENAI_API_KEY', 'fixture')
+    pcm = b'\x00\x00' * 24
 
-    def speech(request):
-        assert request.url == httpx.URL('https://api.openai.com/v1/audio/speech')
-        assert request.headers['authorization'] == 'Bearer fixture'
-        body = json.loads(request.content)
-        assert body['input'] == 'Find time to take a walk.'
-        assert body['voice'] == 'marin' and body['model'] == 'gpt-4o-mini-tts'
-        assert body['response_format'] == 'mp3'
-        return httpx.Response(provider_status, content=b'fixture-audio')
+    class SpeechStream:
+        async def send(self, message):
+            payload = json.loads(message)
+            assert payload['type'] == 'response.create'
+            response = payload['response']
+            assert response['input'][0]['content'][0]['text'] == 'Find time to take a walk.'
+            assert response['output_modalities'] == ['audio']
+            assert response['audio']['output']['voice'] == 'marin'
 
-    monkeypatch.setattr(chat, 'httpx', SimpleNamespace(
-        AsyncClient=lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(speech), **kwargs),
-        Timeout=httpx.Timeout, HTTPError=httpx.HTTPError,
-    ))
+        async def __aiter__(self):
+            if provider_status != 200:
+                yield json.dumps({'type': 'error'})
+                return
+            yield json.dumps({'type': 'response.output_audio.delta', 'delta': b64encode(pcm).decode()})
+            yield json.dumps({'type': 'response.done', 'response': {'status': 'completed'}})
+
+    @asynccontextmanager
+    async def connect(url, *, additional_headers, **kwargs):
+        assert url == 'wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini'
+        assert additional_headers['Authorization'] == 'Bearer fixture'
+        yield SpeechStream()
+
+    monkeypatch.setattr(chat_speech, 'connect', connect)
     with TestClient(server.app) as client:
         assert client.post('/api/chat/speech', json={'text': ' '}).status_code == 422
         assert client.post('/api/chat/speech', json={'text': 'a' * 3601}).status_code == 422
         response = client.post('/api/chat/speech', json={'text': 'Find time to take a walk.'})
         assert response.status_code == provider_status
         if response.is_success:
-            assert response.headers['content-type'] == 'audio/mpeg'
+            assert response.headers['content-type'] == 'audio/wav'
             assert response.headers['cache-control'] == 'private, no-store'
-            assert response.content == b'fixture-audio'
+            with wave.open(BytesIO(response.content)) as wav:
+                assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) == (1, 2, 24000)
+                assert wav.readframes(wav.getnframes()) == pcm
 
 
 @pytest.mark.parametrize(('status', 'candidate', 'expected'), [
