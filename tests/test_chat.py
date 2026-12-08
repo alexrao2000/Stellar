@@ -219,7 +219,8 @@ def test_chat_hands_the_browser_a_typed_calendar_plan(monkeypatch):
         body = json.loads(request.content)
         assert any(tool['name'] == 'plan_task' for tool in body['tools'])
         return httpx.Response(200, json={'output': [{'type': 'function_call', 'name': 'plan_task', 'call_id': 'call_plan',
-            'arguments': json.dumps({'task': 'Run', 'duration_seconds': 600, 'days': 3, 'outdoor': True})}]})
+            'arguments': json.dumps({'task': 'Run', 'duration_seconds': 600, 'days': 7, 'outdoor': True,
+                                     'constraints': {'earliest': 480, 'latest': 720, 'buffer_minutes': 10}})}]})
 
     monkeypatch.setattr(chat, 'httpx', SimpleNamespace(
         Client=lambda **kwargs: httpx.Client(transport=httpx.MockTransport(completion), **kwargs),
@@ -230,7 +231,8 @@ def test_chat_hands_the_browser_a_typed_calendar_plan(monkeypatch):
                                'messages': [{'role': 'user', 'content': 'Find me a run time.'}]})
         assert response.status_code == 200, response.text
         assert response.json() == {'text': '', 'actions': [], 'plan': {
-            'task': 'Run', 'duration_seconds': 600, 'start': None, 'days': 3, 'outdoor': True,
+            'task': 'Run', 'duration_seconds': 600, 'days': 7, 'outdoor': True,
+            'constraints': {'earliest': 480, 'latest': 720, 'buffer_minutes': 10},
         }}
 
 

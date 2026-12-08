@@ -16,7 +16,8 @@
   const pending = new Set();
   const drafts = new Map();
   const failed = new Map();
-  const booking = new Set();
+  const applyingPlans = new Set();
+  const planFeedback = new Map();
   const dateTime = new Intl.DateTimeFormat([], { timeZone: tz, dateStyle: 'medium', timeStyle: 'short' });
   const slotDay = new Intl.DateTimeFormat([], { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' });
   const slotTime = new Intl.DateTimeFormat([], { timeZone: tz, hour: 'numeric', minute: '2-digit' });
@@ -286,8 +287,8 @@
     return 'Review task change';
   }
 
-  async function request(url, body) {
-    const response = await fetch(url, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  async function request(url, body, method = 'POST') {
+    const response = await fetch(url, { method, cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Stellar could not finish this request.');
     return data;
@@ -431,17 +432,101 @@
     return date + ' · ' + time.formatRange(start, end) + (date === slotDay.format(end) ? '' : ' ' + slotDay.format(end));
   }
 
+  function updatePlan(threadId, messageId, update) {
+    const row = thread(threadId);
+    const plan = row?.messages.find(message => message.id === messageId)?.plan;
+    if (!signedOut && plan) {
+      update(plan);
+      store(row, { touch: false });
+    }
+  }
+
+  function runPlanAction(messageId, progress, operation) {
+    return async () => {
+      if (signedOut || applyingPlans.has(messageId)) return;
+      applyingPlans.add(messageId);
+      planFeedback.set(messageId, progress);
+      render();
+      try {
+        planFeedback.set(messageId, await operation() || '');
+      } catch (error) {
+        planFeedback.set(messageId, error.message);
+      } finally {
+        applyingPlans.delete(messageId);
+        render();
+      }
+    };
+  }
+
+  async function savePlanRules(threadId, messageId, draft) {
+    const version = encodeURIComponent(draft.updatedAt || 'new');
+    await request('/api/calendar/task-planning/' + draft.seriesId + '?expected_version=' + version, draft.rule, 'PUT');
+    save('stellar:calendar:planning-changed', Date.now() + ':' + draft.seriesId);
+    updatePlan(threadId, messageId, plan => { plan.rulesSaved = true; });
+  }
+
+  async function bookPlanSlots(threadId, messageId, plan, slots) {
+    const { planTask } = await import('/app-assets/chat-planner.js?v=2');
+    const checked = await planTask(plan.query, tz, slots);
+    let added = 0, errorMessage = '';
+    for (const slot of slots) {
+      if (signedOut) return;
+      try {
+        if (!checked.alreadySaved.includes(slot.id)) {
+          if (checked.provisional) throw new Error('All connected calendars need to sync before adding these times.');
+          if (!checked.slots.some(option => option.start === slot.start && option.end === slot.end &&
+              option.taskSeriesId === slot.taskSeriesId && option.taskTitle === slot.taskTitle)) {
+            throw new Error('That time is no longer recommended. Ask for updated times.');
+          }
+          await reserve(slot.id, slot.taskTitle, slot.taskSeriesId,
+            new Date(slot.start * 1000).toISOString(), new Date(slot.end * 1000).toISOString());
+        }
+        updatePlan(threadId, messageId, latest => {
+          latest.slots.find(option => option.id === slot.id).saved = true;
+        });
+        added += 1;
+      } catch (error) {
+        errorMessage ||= error.message;
+      }
+    }
+    if (errorMessage && added) return 'Added ' + added + ' of ' + slots.length + ' times. ' + errorMessage;
+    return errorMessage;
+  }
+
   function planCard(threadId, messageId, plan) {
     const group = text('div', '', 'chat-plan');
+    const busy = applyingPlans.has(messageId);
+    const control = (label, progress, operation, style = '') => {
+      const button = text('button', label, 'chat-button' + style);
+      button.type = 'button';
+      button.disabled = busy;
+      button.addEventListener('click', runPlanAction(messageId, progress, operation));
+      return button;
+    };
+    const draft = plan.draft;
+    if (draft) {
+      const rules = text('section', '', 'chat-plan-rules');
+      const heading = plan.rulesSaved ? 'Planning rules saved' : draft.changed ? 'Proposed planning rules' : 'Planning rules';
+      rules.append(text('h3', draft.title + ' · ' + heading));
+      const summary = text('ul', '', 'chat-plan-rule-list');
+      for (const detail of draft.summary) summary.append(text('li', detail));
+      rules.append(summary);
+      if (draft.changed && !plan.rulesSaved) {
+        rules.append(control(draft.enabling ? 'Enable planning and save rules' : 'Save planning rules',
+          'Saving planning rules…', () => savePlanRules(threadId, messageId, draft)));
+      }
+      group.append(rules);
+    }
     if (plan.href) {
       const link = text('a', plan.href === '/tasks' ? 'Open Settings' : 'Open Calendar', 'chat-button');
       link.href = plan.href === '/tasks' ? '/tasks' : '/calendar';
       link.target = '_top';
       group.append(link);
     }
-    if (!plan.slots.length) return group;
     if (plan.provisional) group.append(text('p', 'Provisional · Some connected calendars couldn’t sync.', 'chat-plan-meta'));
     const list = text('ul', '', 'chat-plan-slots');
+    const reservedDays = new Set(plan.slots.filter(slot => slot.saved).map(slot => slot.day));
+    const available = [];
     for (const slot of plan.slots) {
       const item = text('li', '', 'chat-plan-slot');
       const main = text('div', '', 'chat-plan-details');
@@ -449,52 +534,24 @@
       if (Number.isFinite(slot.rain)) main.append(text('small', `${slot.rain}% rain chance`, 'chat-plan-meta'));
       item.append(main);
       const label = slot.saved ? 'Added' : slot.start <= Date.now() / 1000 ? 'Time passed' :
-        plan.slots.some(other => other.saved && other.day === slot.day) ? 'Day booked' : '';
+        reservedDays.has(slot.day) ? 'Day booked' : '';
       if (label) item.append(text('span', label, 'chat-plan-meta'));
       else {
-        const button = text('button', 'Add to Calendar', 'chat-button');
-        button.type = 'button';
+        available.push(slot);
+        const button = control('Add', 'Checking availability…', () => bookPlanSlots(threadId, messageId, plan, [slot]));
         button.setAttribute('aria-label', 'Add ' + slot.taskTitle + ' to Calendar · ' + slotLabel(slot));
-        button.disabled = booking.has(slot.id);
-        const feedback = text('p', '', 'chat-plan-error');
-        feedback.setAttribute('role', 'status');
-        item.append(button, feedback);
-        button.addEventListener('click', async () => {
-          if (signedOut || booking.has(slot.id)) return;
-          booking.add(slot.id);
-          button.disabled = true;
-          feedback.textContent = 'Checking availability…';
-          try {
-            const { planTask } = await import('/app-assets/chat-planner.js?v=1');
-            const checked = await planTask(plan.query, tz, slot);
-            if (signedOut) return;
-            if (!checked.alreadySaved) {
-              if (checked.provisional) throw new Error('All connected calendars need to sync before adding this time.');
-              if (!checked.slots.some(option => option.start === slot.start && option.end === slot.end &&
-                  option.taskSeriesId === slot.taskSeriesId && option.taskTitle === slot.taskTitle)) {
-                throw new Error('That time is no longer recommended. Ask for updated times.');
-              }
-              await reserve(slot.id, slot.taskTitle, slot.taskSeriesId,
-                new Date(slot.start * 1000).toISOString(), new Date(slot.end * 1000).toISOString());
-            }
-            const row = thread(threadId);
-            const saved = row?.messages.find(message => message.id === messageId)?.plan?.slots.find(option => option.id === slot.id);
-            if (saved && !signedOut) {
-              saved.saved = true;
-              store(row);
-              render();
-            }
-          } catch (error) {
-            feedback.textContent = error.message;
-            button.disabled = signedOut;
-          } finally {
-            booking.delete(slot.id);
-          }
-        });
+        item.append(button);
       }
       list.append(item);
     }
-    group.append(list);
+    if (plan.slots.length) group.append(list);
+    if (available.length > 1 && new Set(available.map(slot => slot.day)).size === available.length) {
+      group.append(control('Add ' + available.length + ' times to Calendar', 'Checking availability…',
+        () => bookPlanSlots(threadId, messageId, plan, available), ' chat-plan-add-all'));
+    }
+    const feedback = text('p', planFeedback.get(messageId) || '', 'chat-plan-error');
+    feedback.setAttribute('role', 'status');
+    group.append(feedback);
     return group;
   }
 
@@ -606,7 +663,10 @@
     log.scrollTop = log.scrollHeight;
     try {
       const messages = row.messages.slice(-16).map(({ role, content, actions, plan }) => {
+        const rules = plan?.draft ? [plan.draft.title + ' planning rules (' + (plan.rulesSaved ? 'saved' : 'preview') + '): ' +
+          plan.draft.summary.join(', ')] : [];
         const history = [...(actions || []).map(action => description(action) + ' (' + (action.result || 'proposed') + ')'),
+          ...rules,
           ...(plan?.slots || []).map(slot => slotLabel(slot) + (slot.saved ? ' (added to Calendar)' : ' (suggested)'))].join('\n');
         return { role, content: (history ? content + '\n' + history : content).slice(0, 3000) };
       });
@@ -615,11 +675,11 @@
       let plan;
       if (data.plan) {
         if (current === id) status.textContent = 'Checking your schedule…';
-        const { planTask } = await import('/app-assets/chat-planner.js?v=1');
+        const { planTask } = await import('/app-assets/chat-planner.js?v=2');
         const result = await planTask(data.plan, tz);
         if (signedOut) return;
         data.text = result.text;
-        plan = { query: data.plan, href: result.href, provisional: result.provisional,
+        plan = { query: data.plan, draft: result.draft, href: result.href, provisional: result.provisional,
           slots: result.slots.map(slot => ({ ...slot, id: crypto.randomUUID() })) };
       }
       const fresh = thread(id) || row;

@@ -26,6 +26,13 @@
     "plan": {"task": "Run", "duration_seconds": 720, "start": "2026-12-05", "days": 1, "outdoor": false}
   },
   {
+    "id": "draft-disabled-run-plan",
+    "level": "routine",
+    "prompt": "Planning is off for Run. Help me schedule my daily 10-minute outdoor run. It needs to fit between 8:30 AM and 1 PM, with a five-minute buffer around meetings.",
+    "plan": {"task": "Run", "duration_seconds": 600, "days": 7, "outdoor": true,
+      "constraints": {"earliest": 510, "latest": 780, "buffer_minutes": 5}}
+  },
+  {
     "id": "optional-report",
     "level": "routine",
     "prompt": "Record Afternoon Stretch as incomplete for today. Use my existing entry.",

@@ -98,12 +98,25 @@ class Reserve(BaseModel):
         return self
 
 
+class TaskPlanConstraints(BaseModel):
+    earliest: int | None = Field(None, ge=0, le=1439, description='Earliest local minute after midnight.')
+    latest: int | None = Field(None, ge=0, le=1440, description='Latest local finish minute. May wrap to the next day.')
+    weather: Literal['any', 'dry', 'sunny'] | None = None
+    daylight_only: bool | None = None
+    min_temperature_c: float | None = Field(None, ge=-40, le=50)
+    max_temperature_c: float | None = Field(None, ge=-40, le=50)
+    max_rain_percent: int | None = Field(None, ge=0, le=100)
+    max_wind_kph: int | None = Field(None, ge=0, le=120)
+    buffer_minutes: int | None = Field(None, ge=0, le=120)
+
+
 class TaskPlan(BaseModel):
     task: Title
     duration_seconds: int | None = Field(None, ge=1, le=28800)
     start: date | None = None
     days: int = Field(3, ge=1, le=7)
     outdoor: bool = False
+    constraints: TaskPlanConstraints | None = None
 
 
 Actions = TypeAdapter(list[DailyTask | Report | Reserve])
@@ -122,13 +135,18 @@ Propose changes only when the user asks to make them, after checking relevant da
 and task names. The user reviews each action. Never say an action was already saved.
 If they ask to organize work, use today's existing tasks, deadlines and blocked
 calendar times to suggest an order. When the user asks when they can do a task,
-always use plan_task. It calculates concrete calendar-ready times using task rules,
-availability, reports and applicable weather. Do not guess times or just report today's
-completion. A daily or recurring request can plan up to seven days, skipping completed
-or booked days. Use one day if the user asks for a specific date. Translate requested
-duration into seconds. For a clearly outdoor activity such as a run, set outdoor=true
-unless the user says it is indoors. Use the task's short name such as Run. Only draft
-a booking directly when the user supplies the exact time. For that, use the existing
+always use plan_task, even if planning is disabled or today's task is complete.
+It previews task planning rules and calculates concrete times
+from calendar availability, reports, and applicable weather. Use it when the user asks
+to set up or change scheduling rules too. Chat can propose enabling planning and the
+user can save the rules and add suggested times directly. Use seven days for a daily
+or recurring request unless a shorter range is requested. Use one day for a specific
+date. Translate duration into seconds and stated allowed hours into local minutes
+after midnight. Include only constraints the user states, carrying forward relevant
+constraints when revising a proposal. For a clearly outdoor activity such as a run,
+set outdoor=true. For an explicitly indoor activity use weather=any and daylight_only=false.
+Use the task's short name such as Run. Only draft a booking directly when the user
+supplies the exact time and wants to reserve it. For that, use the existing
 series ID, exact title and offset-aware times. For
 reporting, expected_state is the recorded_state returned by read_account, even when
 effective status differs. Dates and spacing follow the current app timezone."""
@@ -148,7 +166,7 @@ def _tool(name, description, schema):
 
 
 TOOLS = [
-    _tool('plan_task', 'Find concrete times for a task using the Stellar calendar planner. Returns recommendations for review.',
+    _tool('plan_task', 'Draft task scheduling rules and find concrete calendar times. Returns rules and slots for review.',
           TaskPlan.model_json_schema()),
     _tool('read_account', 'Read current tasks, calendar availability, recent measurement metrics or open Constellation stars.',
           {'type': 'object', 'properties': {
@@ -347,7 +365,7 @@ def _reply(body, request, token, trace, model, effort):
                         if name == 'plan_task':
                             plan = TaskPlan.model_validate(args)
                             metrics['langfuse.observation.metadata.outcome'] = 'planner_handoff'
-                            return {'text': '', 'actions': proposals, 'plan': plan.model_dump(mode='json')}
+                            return {'text': '', 'actions': proposals, 'plan': plan.model_dump(mode='json', exclude_none=True)}
                         if name == 'read_account':
                             data = _read(request, args)
                         elif name == 'propose_changes':

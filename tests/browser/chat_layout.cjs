@@ -7,7 +7,7 @@ const headline = 'Help me plan time to read and take a walk this afternoon befor
 const shortTitle = 'Walk and Reading Plan';
 const reply = 'There’s room for a walk at 3 PM. I’d leave the time after it open for reading.';
 const formattedReply = `${reply}\n\n## Plan\n\n- **Walk first**\n- Read on the way\n\n[Library](/calendar)\n\n<em>example tag</em>\n\n![A photo](https://invalid.test/pixel)`;
-const planPrompt = 'When can I do my ten-minute run each day?';
+const planPrompt = 'When can I do my ten-minute run each day after 8:30 AM? Leave a five-minute buffer.';
 const iso = value => new Date(value * 1000).toISOString();
 
 async function check(engine, mobile) {
@@ -41,7 +41,10 @@ async function check(engine, mobile) {
       };
     }, { data: forecast(0), at: hour(12) * 1000 });
     let release, releaseTitle, failNext = false, nextDayBusy = false;
-    const bookings = [];
+    const bookings = [], ruleWrites = [];
+    let ruleVersion = '2026-11-15T12:00:00Z';
+    let rule = { enabled: false, duration_minutes: 15, earliest: 480, latest: 780, weather: 'any', daylight_only: false,
+      buffer_minutes: 0, max_rain_percent: 30, max_wind_kph: 40, min_temperature_c: 2, max_temperature_c: 30 };
     const firstReply = new Promise(resolve => { release = resolve; });
     const firstTitle = new Promise(resolve => { releaseTitle = resolve; });
     await context.route('**/*', async route => {
@@ -64,7 +67,8 @@ async function check(engine, mobile) {
           return route.fulfill({ status: 503, json: { detail: 'Try again in a moment.' } });
         }
         if (sends.at(-1).messages.at(-1).content === planPrompt) return route.fulfill({ json: {
-          text: '', actions: [], plan: { task: 'Run', duration_seconds: 600, start: null, days: 3, outdoor: true },
+          text: '', actions: [], plan: { task: 'Run', duration_seconds: 600, start: null, days: 7, outdoor: true,
+            constraints: { earliest: 510, buffer_minutes: 5 } },
         } });
         const chosen = sends.at(-1).model;
         return route.fulfill({ json: { text: formattedReply, actions: [],
@@ -84,11 +88,18 @@ async function check(engine, mobile) {
           '2026-11-16': [{ title: 'Run', is_completed: true }],
           '2026-11-17': [{ title: 'Run', is_completed: false }],
           '2026-11-18': [{ title: 'Run', is_completed: false }],
+          '2026-11-19': [{ title: 'Run', is_completed: false }],
         } } });
         if (url.pathname === '/api/calendar/task-planning') return route.fulfill({ json: { tasks: [{ title: 'Run', titles: ['Run'],
-          series_id: 42, starts_on: '2026-11-01', rule: { enabled: true, duration_minutes: 15, earliest: 480, latest: 780,
-            buffer_minutes: 0, max_rain_percent: 30, max_wind_kph: 40, min_temperature_c: 2, max_temperature_c: 30 },
+          series_id: 42, starts_on: '2026-11-01', rule, updated_at: ruleVersion,
         }] } });
+        if (url.pathname === '/api/calendar/task-planning/42' && route.request().method() === 'PUT') {
+          assert.equal(url.searchParams.get('expected_version'), ruleVersion);
+          rule = route.request().postDataJSON();
+          ruleWrites.push(rule);
+          ruleVersion = '2026-11-16T20:00:00Z';
+          return route.fulfill({ json: { series_id: 42, rule, updated_at: ruleVersion } });
+        }
         if (url.pathname === '/api/calendar/external-events') return route.fulfill({ json: {
           events: [{ id: 'busy', starts_at: iso(hour(8, 1)), ends_at: iso(hour(11, 1)), title: 'Busy' },
             ...(nextDayBusy ? [{ id: 'new-conflict', title: 'Busy', starts_at: iso(hour(8, 2)), ends_at: iso(hour(13, 2)) }] : [])],
@@ -308,21 +319,35 @@ async function check(engine, mobile) {
     await send.click();
     await page.getByText(/Run is already recorded today/).waitFor();
     const slots = page.locator('.chat-plan-slot');
-    assert.equal(await slots.count(), 2);
+    assert.equal(await slots.count(), 3);
     assert.match(await slots.first().textContent(), /Nov 17/);
-    assert.match(await slots.last().textContent(), /Nov 18/);
+    assert.match(await slots.last().textContent(), /Nov 19/);
+    const preview = page.getByRole('heading', { name: /Run · Proposed planning rules/ });
+    await preview.waitFor();
+    await page.getByText('Daylight only', { exact: true }).waitFor();
+    assert.equal(ruleWrites.length, 0);
     assert.equal(bookings.length, 0);
     await snap('recommendation');
-    await slots.first().getByRole('button', { name: /Add Run to Calendar/ }).click();
-    await slots.first().getByText('Added', { exact: true }).waitFor();
-    assert.equal(bookings.length, 1);
-    assert.equal(bookings[0].task_series_id, 42);
-    assert(Date.parse(bookings[0].starts_at) >= hour(11, 1) * 1000);
-    assert.equal(Date.parse(bookings[0].ends_at) - Date.parse(bookings[0].starts_at), 600000);
+    await page.getByRole('button', { name: 'Enable planning and save rules' }).click();
+    await page.getByRole('heading', { name: /Run · Planning rules saved/ }).waitFor();
+    assert.equal(ruleWrites.length, 1);
+    assert.deepEqual(rule, { enabled: true, duration_minutes: 10, duration_seconds: 600, earliest: 510,
+      latest: 780, weather: 'dry', daylight_only: true, buffer_minutes: 5, max_rain_percent: 30,
+      max_wind_kph: 40, min_temperature_c: 2, max_temperature_c: 30 });
+    assert.equal(bookings.length, 0);
     nextDayBusy = true;
-    await slots.last().getByRole('button', { name: /Add Run to Calendar/ }).click();
-    await slots.last().getByText(/no longer recommended/).waitFor();
-    assert.equal(bookings.length, 1);
+    await page.getByRole('button', { name: 'Add 3 times to Calendar' }).click();
+    await page.getByText(/Added 2 of 3 times.*no longer recommended/).waitFor();
+    await slots.first().getByText('Added', { exact: true }).waitFor();
+    await slots.last().getByText('Added', { exact: true }).waitFor();
+    assert.equal(bookings.length, 2);
+    assert.equal(bookings[0].task_series_id, 42);
+    assert(Date.parse(bookings[0].starts_at) >= (hour(11, 1) + 300) * 1000);
+    assert.equal(Date.parse(bookings[0].ends_at) - Date.parse(bookings[0].starts_at), 600000);
+    nextDayBusy = false;
+    await slots.nth(1).getByRole('button', { name: /Add Run to Calendar/ }).click();
+    await slots.nth(1).getByText('Added', { exact: true }).waitFor();
+    assert.equal(bookings.length, 3);
     if (mobile) await page.locator('.nav-toggle').click();
     await page.locator('.sidenav a[href^="/calendar"]').click();
     await page.waitForURL('**/calendar');
@@ -335,7 +360,7 @@ async function check(engine, mobile) {
     await page.getByRole('button', { name: 'Open mini chat' }).click();
     await mini.locator('.chat-assistant').first().getByRole('button', { name: 'Read aloud' }).waitFor();
     assert.deepEqual(errors, []);
-    console.log(`${engine}: Markdown, copy, read aloud, generated titles, retry and mini chat passed`);
+    console.log(`${engine}: chat, planning rules, calendar booking and mini chat passed`);
   } finally {
     await browser.close();
   }

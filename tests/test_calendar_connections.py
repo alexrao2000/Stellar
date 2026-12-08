@@ -227,6 +227,24 @@ def test_planning_rules_validate_overnight_windows_and_persist_by_series(setup, 
     assert client.put('/api/calendar/task-planning/8', json={}).status_code == 404
     assert client.put('/api/calendar/task-planning/7', json={'duration_minutes': 100, 'earliest': 540, 'latest': 570}).status_code == 422
 
+
+def test_chat_planning_save_rejects_stale_rules_and_accepts_identical_retries(setup, monkeypatch):
+    client, db = setup
+    monkeypatch.setattr(server, '_definitions', lambda **kwargs: [{'id': 7, 'series_id': 7, 'title': 'Run', 'active': True}])
+    path = '/api/calendar/task-planning/7'
+    old_version = '2026-11-24T20:00:00Z'
+    body = {'duration_seconds': 600, 'weather': 'dry', 'daylight_only': True}
+    assert client.put(path, params={'expected_version': 'new'}, json=body).status_code == 200
+    assert client.put(path, params={'expected_version': 'new'}, json=body).status_code == 200
+    assert client.put(path, params={'expected_version': 'new'}, json={'duration_seconds': 800}).status_code == 409
+    current = db.rows['task_planning_rules'][0]
+    assert current['rule']['duration_seconds'] == 600
+    assert client.put(path, params={'expected_version': old_version}, json={'duration_seconds': 800}).status_code == 200
+    current['updated_at'] = '2026-11-24T21:00:00Z'
+    assert client.put(path, params={'expected_version': old_version}, json=body).status_code == 409
+    assert current['rule']['duration_seconds'] == 800
+
+
 def test_oauth_callback_saves_only_the_chosen_mode_and_encrypts_tokens(setup, monkeypatch):
     client, db = setup
     prepared = client.post('/api/calendar/connect/google', json={'allow_writes': False})

@@ -234,18 +234,26 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
 .chat-action p { margin: 0 0 8px; }
 .chat-action-footer { flex-wrap: wrap; }
 .chat-action-footer span { color: var(--chat-muted); }
-.chat-plan { margin-top: 12px; }
+.chat-plan { display: grid; justify-items: start; gap: 12px; margin-top: 12px; }
 .chat-plan a { display: inline-flex; align-items: center; }
-.chat-plan-slots { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.chat-plan-rules { display: grid; justify-items: start; gap: 8px; inline-size: 100%; }
+.chat-plan-rules h3 { margin: 0; font-size: .9rem; font-weight: 600; overflow-wrap: anywhere; }
+.chat-plan-rule-list {
+  display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 0; padding: 0; list-style: none;
+  color: var(--chat-muted); font-size: .8rem;
+}
+.chat-plan-rule-list li { padding: 3px 8px; border: 1px solid var(--chat-line); border-radius: 8px; }
+.chat-plan-slots { display: grid; gap: 8px; inline-size: 100%; margin: 0; padding: 0; list-style: none; }
 .chat-plan-slot {
   display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px;
   padding: 8px; border: 1px solid var(--chat-line); border-radius: 10px;
 }
 .chat-plan-slot strong { font-size: .92rem; }
 .chat-plan-details { display: grid; gap: 2px; }
-.chat-plan-meta { color: var(--chat-muted); font-size: .8rem; }
-.chat-plan-error { flex-basis: 100%; color: var(--chat-muted); font-size: .8rem; }
+.chat-plan-meta, .chat-plan-error { margin: 0; color: var(--chat-muted); font-size: .8rem; }
 .chat-plan-error:empty { display: none; }
+.chat-plan-add-all { background: #ddd8fb; color: #151a2b; }
+.chat-plan-add-all:hover { background: #eeebff; }
 .chat-status {
   margin: 4px 0 0; padding-inline: 8px; color: var(--chat-text);
   font-size: .82rem; line-height: 1.45; background: var(--chat-surface); border-radius: 8px;

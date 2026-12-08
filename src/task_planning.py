@@ -6,10 +6,12 @@ be reconciled across renames. No title automatically enables outdoor planning.
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, Field, model_validator
+from postgrest.exceptions import APIError as PostgrestError
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from .calendar_connections import _db, owner
 
@@ -64,18 +66,40 @@ def planning(request: Request, response: Response):
 
 
 @router.put('/api/calendar/task-planning/{series_id}')
-def save_planning(series_id: int, body: PlanningRule, request: Request):
+def save_planning(series_id: int, body: PlanningRule, request: Request,
+                  expected_version: AwareDatetime | Literal['new'] | None = None):
     from . import server
     if series_id not in server._series(server._definitions(fresh=True)):
         raise HTTPException(404, 'Task not found')
     user = owner(request)
-    existing = _db().table('task_planning_rules').select('rule').eq('owner_id', user).eq('series_id', series_id).execute().data or []
+    db = _db()
+    existing = db.table('task_planning_rules').select('rule,updated_at').eq('owner_id', user).eq('series_id', series_id).execute().data or []
+    current = existing[0] if existing else None
+    changed = HTTPException(409, 'Planning rules changed. Ask Stellar for an updated plan.')
     values = {'rule': body.model_dump()}
-    if existing and 'icon' not in body.model_fields_set:
-        values['rule']['icon'] = existing[0]['rule'].get('icon')
-    query = _db().table('task_planning_rules')
-    if existing:
-        rows = query.update(values).eq('owner_id', user).eq('series_id', series_id).execute().data or []
+    if current and 'icon' not in body.model_fields_set:
+        values['rule']['icon'] = current['rule'].get('icon')
+    query = db.table('task_planning_rules')
+    if current:
+        version = current['updated_at']
+        if expected_version is not None:
+            if PlanningRule(**current['rule']).model_dump() == values['rule']:
+                return {'series_id': series_id, **values, 'updated_at': version}
+            if expected_version != datetime.fromisoformat(version):
+                raise changed
+        update = query.update(values).eq('owner_id', user).eq('series_id', series_id)
+        if expected_version is not None:
+            update = update.eq('updated_at', version)
+        rows = update.execute().data or []
+        if not rows:
+            raise changed
+    elif expected_version not in (None, 'new'):
+        raise changed
     else:
-        rows = query.insert({'owner_id': user, 'series_id': series_id, **values}).execute().data or []
+        try:
+            rows = query.insert({'owner_id': user, 'series_id': series_id, **values}).execute().data or []
+        except PostgrestError as exc:
+            if exc.code == '23505' and expected_version is not None:
+                raise changed from None
+            raise
     return {'series_id': series_id, 'rule': values['rule'], 'updated_at': rows[0]['updated_at']}

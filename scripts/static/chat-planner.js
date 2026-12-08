@@ -1,5 +1,5 @@
 /* Chat uses the same slot calculations as Calendar and reads only through Stellar. */
-import { shiftDay, taskSuggestions, durationLabel } from './calendar-model.js?v=5';
+import { shiftDay, taskSuggestions, durationLabel, taskDurationSeconds } from './calendar-model.js?v=5';
 import { dayKeyFor, readForecast } from './weather-model.js?v=4';
 import { requestWeatherForecast } from './weather-background.js?v=2';
 
@@ -30,12 +30,29 @@ function findTask(tasks, name) {
   return partial.length === 1 ? partial[0] : null;
 }
 
-export async function planTask(query, timeZone, checking = null) {
+function describeRules(rule) {
+  const time = new Intl.DateTimeFormat([], { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' });
+  const format = minutes => time.format(minutes * 60000);
+  const hours = format(rule.earliest) + '–' + format(rule.latest) + (rule.latest <= rule.earliest || rule.latest === 1440 ? ' next day' : '');
+  const weather = { any: 'Any weather', dry: 'Dry weather', sunny: 'Sunny weather' }[rule.weather];
+  const details = [durationLabel(taskDurationSeconds(rule)), hours, weather];
+  if (rule.daylight_only) details.push('Daylight only');
+  if (rule.buffer_minutes) details.push(rule.buffer_minutes + ' min calendar buffer');
+  if (rule.weather !== 'any') details.push(
+    '≤' + rule.max_rain_percent + '% rain chance',
+    '≤' + rule.max_wind_kph + ' km/h wind gusts',
+    'Feels like ' + rule.min_temperature_c + '–' + rule.max_temperature_c + '°C',
+  );
+  return details;
+}
+
+export async function planTask(query, timeZone, checking = []) {
   const now = Date.now() / 1000;
   const today = dayKeyFor(timeZone)(now);
   const start = query.start || today;
   const end = shiftDay(start, query.days - 1);
-  const empty = (text, href) => ({ text, slots: [], ...(href && { href }) });
+  let draft, alreadySaved = [];
+  const empty = (text, href) => ({ text, slots: [], draft, alreadySaved, href });
   if (end < today) return empty('That date has passed. Ask for a future time.');
   const days = Array.from({ length: query.days }, (_, i) => shiftDay(start, i)).filter(day => day >= today);
   const span = { start: days[0], end };
@@ -45,16 +62,32 @@ export async function planTask(query, timeZone, checking = null) {
     read('/api/calendar/task-planning'), read('/api/range', span), read('/api/calendar/events', eventSpan),
     read('/api/calendar/external-events', eventSpan).catch(() => ({ events: [], complete: false })),
   ]);
-  if (checking && local.events.some(event => event.id === checking.id &&
-      Date.parse(event.starts_at) === checking.start * 1000 && Date.parse(event.ends_at) === checking.end * 1000)) {
-    return { alreadySaved: true };
-  }
+  alreadySaved = checking.filter(slot => local.events.some(event => event.id === slot.id &&
+    event.kind === 'task' && String(event.task_series_id) === String(slot.taskSeriesId) &&
+    Date.parse(event.starts_at) === slot.start * 1000 && Date.parse(event.ends_at) === slot.end * 1000)).map(slot => slot.id);
+  if (checking.length && alreadySaved.length === checking.length) return { alreadySaved, slots: [] };
   const task = findTask(planning.tasks, query.task);
   if (!task) return empty('I couldn’t match “' + query.task + '” to one task. Use its name from Space, or add it in Settings.', '/tasks');
-  if (!task.rule.enabled) return empty('Planning is off for ' + task.title + '. Turn it on under Settings → Tasks → Plan to find times.', '/tasks');
-  const rule = { ...task.rule };
-  if (query.duration_seconds != null) rule.duration_seconds = query.duration_seconds;
-  if (query.outdoor && !task.updated_at) Object.assign(rule, { weather: 'dry', daylight_only: true });
+  const original = { ...planning.defaults, ...task.rule };
+  const rule = { ...original, enabled: true };
+  if (query.outdoor && (!task.updated_at || (!original.enabled && original.weather === 'any' && !original.daylight_only))) {
+    Object.assign(rule, { weather: 'dry', daylight_only: true });
+  }
+  for (const [key, value] of Object.entries(query.constraints || {})) {
+    if (value != null) rule[key] = value;
+  }
+  if (query.duration_seconds != null && query.duration_seconds !== taskDurationSeconds(original)) {
+    rule.duration_seconds = query.duration_seconds;
+    rule.duration_minutes = Math.ceil(query.duration_seconds / 60);
+  }
+  const windowSeconds = ((rule.latest - rule.earliest + 1440) % 1440 || 1440) * 60;
+  if (taskDurationSeconds(rule) > windowSeconds) return empty('The task takes longer than the allowed hours. Give me a wider window or a shorter duration.');
+  if (rule.min_temperature_c > rule.max_temperature_c) return empty('The minimum temperature needs to be at or below the maximum. Give me an updated range.');
+  if (!checking.length) draft = {
+    seriesId: task.series_id, title: task.title, rule, updatedAt: task.updated_at,
+    changed: Object.keys(rule).some(key => rule[key] !== original[key]), enabling: !original.enabled,
+    summary: describeRules(rule),
+  };
   const needsWeather = rule.weather !== 'any' || rule.daylight_only;
   if (needsWeather && !city) return empty('Choose a weather city in Calendar so I can find a time for ' + task.title + '.', '/calendar');
   let forecast = null;
@@ -78,5 +111,5 @@ export async function planTask(query, timeZone, checking = null) {
   const length = durationLabel(slots[0].end - slots[0].start);
   const result = todayText + 'Here ' + (slots.length === 1 ? 'is a time' : 'are times') + ' for ' + task.title +
     ' (' + length + ')' + (needsWeather ? ' using the forecast for ' + city.name : '') + '.';
-  return { text: result, slots, provisional: !external.complete };
+  return { text: result, slots, draft, alreadySaved, provisional: !external.complete };
 }
