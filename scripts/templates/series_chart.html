@@ -1,5 +1,5 @@
 <title>Stellar</title>
-<link rel="stylesheet" href="/app-assets/metric-notes.css?v=2">
+<link rel="stylesheet" href="/app-assets/metric-notes.css?v=3">
 <style>
 * { box-sizing: border-box; }
 html, body {
@@ -182,13 +182,15 @@ footer.foot b { color: var(--ink); font-weight: 600; }
         <button type="button" data-r="365">1Y</button>
         <button type="button" data-r="0" class="active">ALL</button>
       </div>
-      <button type="button" id="chart-add-note" class="metric-note-trigger" aria-pressed="false" hidden>Add note</button>
     </div>
     <div class="chart-host">
       <p class="chart-hint">Tap a point to inspect it. Tap outside the chart to dismiss.</p>
-      <p id="chart-note-hint" class="metric-note-pick-hint" role="status" hidden></p>
-      <canvas id="chart" tabindex="0" aria-describedby="tip chart-note-hint"></canvas>
+      <canvas id="chart" tabindex="0" aria-describedby="tip chart-date-label"></canvas>
       <div class="tip mono" id="tip" role="status" aria-live="polite"></div>
+      <div class="metric-date-detail" id="chart-date" hidden>
+        <div role="status"><strong id="chart-date-label"></strong><span id="chart-date-value"></span></div>
+        <button type="button" id="chart-add-note" class="metric-note-trigger">Add note</button>
+      </div>
     </div>
   </div>
 
@@ -305,35 +307,29 @@ footer.foot b { color: var(--ink); font-weight: 600; }
   var tip = document.getElementById('tip');
   var range = 0, view = ALL, avgLine = movingAvg(ALL), geo = null, hoverIdx = -1;
   var annotations = [], pins = [];
+  var dateDetail = document.getElementById('chart-date');
   var noteButton = document.getElementById('chart-add-note');
-  var noteHint = document.getElementById('chart-note-hint');
-  var pickingNote = false, noteDay;
-  noteButton.hidden = !BOOT.embedded || window === parent;
+  var canAnnotate = BOOT.embedded && window !== parent, noteDay = null;
 
-  function showNoteDay(day) {
+  function selectDate(day) {
     noteDay = Math.max(view[0].t, Math.min(view[view.length - 1].t, day));
-    noteHint.textContent = 'Choose a date on the graph or press Enter for ' + fmtDate(noteDay) + '.';
-    draw();
+    var point = view.find(function (row) { return row.t === noteDay; });
+    document.getElementById('chart-date-label').textContent = fmtDate(noteDay);
+    document.getElementById('chart-date-value').textContent = point
+      ? fmtVal(point.w) + (CFG.unit ? ' ' + CFG.unit : '') : 'No reading';
+    dateDetail.hidden = false;
+    hideTip();
   }
 
-  function setNoteMode(active) {
-    var day = view[hoverIdx]?.t ?? view[view.length - 1].t;
-    pickingNote = active;
-    noteButton.setAttribute('aria-pressed', String(active));
-    noteHint.hidden = !active;
-    cv.style.cursor = active ? 'crosshair' : '';
-    if (active) {
-      hideTip();
-      showNoteDay(day);
-      cv.focus({ preventScroll: true });
-    } else draw();
+  function clearDate() {
+    noteDay = null;
+    dateDetail.hidden = true;
+    hideTip();
   }
 
-  noteButton.addEventListener('click', function () { setNoteMode(!pickingNote); });
-  function createNote(day) {
-    setNoteMode(false);
-    parent.stellarCreateMetricNote?.(new Date(day).toISOString().slice(0, 10), window, noteButton);
-  }
+  noteButton.addEventListener('click', function () {
+    if (noteDay !== null) parent.stellarCreateMetricNote?.(new Date(noteDay).toISOString().slice(0, 10), window, noteButton);
+  });
 
   window.stellarMetricNotes = function (rows) { annotations = rows; draw(); };
 
@@ -350,7 +346,7 @@ footer.foot b { color: var(--ink); font-weight: 600; }
     document.getElementById('chart-title').textContent =
       days === 0 ? 'All time' : days === 365 ? 'Last 12 months'
       : days === 180 ? 'Last 6 months' : days === 90 ? 'Last 3 months' : 'Last 30 days';
-    if (pickingNote) showNoteDay(noteDay); else draw();
+    clearDate();
   }
 
   function niceTicks(min, max, target) {
@@ -412,10 +408,13 @@ footer.foot b { color: var(--ink); font-weight: 600; }
       ctx.restore();
       pins.push({ x: x, id: note.id });
     });
-    if (pickingNote && Number.isFinite(noteDay)) {
+    if (noteDay !== null) {
       var candidate = Math.round(X(noteDay)) + .5;
       ctx.strokeStyle = css('--accent'); ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(candidate, padT); ctx.lineTo(candidate, h - padB); ctx.stroke();
+      var left = Math.min(w - dateDetail.offsetWidth, Math.max(0, candidate + 10));
+      dateDetail.style.left = cv.offsetLeft + left + 'px';
+      dateDetail.style.top = cv.offsetTop + padT + 'px';
     }
 
     /* y grid */
@@ -521,31 +520,31 @@ footer.foot b { color: var(--ink); font-weight: 600; }
     return geo.t0 + Math.round(fraction * (geo.t1 - geo.t0) / DAY) * DAY;
   }
 
-  cv.addEventListener('pointerdown', function (e) { if (!pickingNote) showTip(e.clientX); });
+  cv.addEventListener('pointerdown', function (e) { if (!canAnnotate) showTip(e.clientX); });
   cv.addEventListener('click', function (e) {
-    if (!BOOT.embedded || window === parent) return;
-    if (pickingNote && geo) { createNote(calendarDayAt(e.clientX)); return; }
+    if (!canAnnotate || !geo) return;
     var pin = nearbyPin(e);
     if (pin) parent.stellarOpenMetricNote?.(pin.id, window);
+    else selectDate(calendarDayAt(e.clientX));
   });
   cv.addEventListener('pointermove', function (e) {
-    if (pickingNote && geo) {
-      var day = calendarDayAt(e.clientX);
-      if (day !== noteDay) showNoteDay(day);
-      return;
-    }
-    showTip(e.clientX);
-    cv.style.cursor = nearbyPin(e) ? 'pointer' : '';
+    if (noteDay === null) showTip(e.clientX);
+    cv.style.cursor = canAnnotate ? 'pointer' : '';
   });
-  cv.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') hideTip(); });
+  cv.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse' && noteDay === null) hideTip(); });
   cv.addEventListener('pointercancel', hideTip);
-  document.addEventListener('pointerdown', function (e) { if (e.target !== cv) hideTip(); });
+  document.addEventListener('pointerdown', function (e) {
+    if (e.target !== cv && !dateDetail.contains(e.target)) clearDate();
+  });
   cv.addEventListener('keydown', function (e) {
-    if (pickingNote && ['ArrowLeft', 'ArrowRight', 'Enter', 'Escape'].includes(e.key)) {
+    if (canAnnotate && ['ArrowLeft', 'ArrowRight', 'Enter', 'Escape'].includes(e.key)) {
       e.preventDefault();
-      if (e.key === 'Enter') createNote(noteDay);
-      else if (e.key === 'Escape') { setNoteMode(false); noteButton.focus(); }
-      else showNoteDay(noteDay + (e.key === 'ArrowLeft' ? -DAY : DAY));
+      if (e.key === 'Escape') clearDate();
+      else if (e.key === 'Enter' && noteDay !== null) noteButton.focus();
+      else {
+        var day = noteDay ?? view[view.length - 1].t;
+        selectDate(day + (e.key === 'ArrowLeft' ? -DAY : e.key === 'ArrowRight' ? DAY : 0));
+      }
       return;
     }
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -553,6 +552,9 @@ footer.foot b { color: var(--ink); font-weight: 600; }
     var i = hoverIdx < 0 ? view.length - 1 : hoverIdx + (e.key === 'ArrowLeft' ? -1 : 1);
     i = Math.max(0, Math.min(view.length - 1, i));
     showTip(cv.getBoundingClientRect().left + geo.X(view[i].t));
+  });
+  dateDetail.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { clearDate(); cv.focus({ preventScroll: true }); }
   });
 
   Array.prototype.forEach.call(document.querySelectorAll('.seg button'), function (b) {

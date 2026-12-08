@@ -7,8 +7,15 @@
   border: 1px solid var(--rule); border-radius: 10px; background: var(--surface-2);
   color: var(--ink); font: inherit; font-size: .86rem; cursor: pointer;
 }
-button.metric-note-trigger[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
-.metric-note-pick-hint { margin: 0 0 8px; font-size: .8rem; color: var(--ink-muted); }
+.metric-date-detail {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+  width: fit-content; max-width: 100%; box-sizing: border-box;
+  padding: 6px 8px 6px 12px; border: 1px solid var(--rule); border-radius: 12px;
+  background: var(--surface); color: var(--ink); font-size: .8rem;
+}
+.metric-date-detail span { display: block; color: var(--ink-muted); }
+#chart-date { position: absolute; z-index: 6; max-width: calc(100% - 16px); box-shadow: var(--shadow); }
+#heat-date { margin-block-start: 8px; }
 button.metric-note-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 :where(.metric-note-tools, #metric-note-editor) :is(button, summary, input, textarea):focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
