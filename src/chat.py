@@ -46,6 +46,10 @@ class ConversationTitle(BaseModel):
     opening: Annotated[str, StringConstraints(min_length=1, max_length=1000, strip_whitespace=True)]
 
 
+class SpeechText(BaseModel):
+    text: Annotated[str, StringConstraints(min_length=1, max_length=3600, strip_whitespace=True)]
+
+
 class Conversation(BaseModel):
     messages: list[Message] = Field(min_length=1, max_length=16)
     model: str = DEFAULT_MODEL
@@ -240,6 +244,27 @@ def chat_title(body: ConversationTitle, request: Request, response: Response, ba
         return {'title': None}
     valid = 0 < len(title) <= 56 and len(title.split()) <= 6 and '…' not in title and '...' not in title
     return {'title': title if valid else None}
+
+
+@router.post('/api/chat/speech', response_class=Response)
+async def chat_speech(body: SpeechText, request: Request):
+    owner(request)
+    token = os.getenv('OPENAI_API_KEY')
+    if not token:
+        raise HTTPException(503, 'Read aloud needs an OpenAI connection.')
+    payload = {
+        'model': 'gpt-4o-mini-tts', 'voice': 'marin', 'response_format': 'mp3', 'input': body.text,
+        'instructions': ('Read the text as written in its original language. Use a relaxed, conversational delivery, '
+                         'natural phrasing, and brief pauses between paragraphs and list items.'),
+    }
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(45, connect=5)) as client:
+            result = await client.post('https://api.openai.com/v1/audio/speech',
+                                       headers={'Authorization': 'Bearer ' + token}, json=payload)
+            result.raise_for_status()
+    except httpx.HTTPError:
+        raise HTTPException(503, 'The AI voice is unavailable right now. Try again in a moment.') from None
+    return Response(result.content, media_type='audio/mpeg', headers={'Cache-Control': 'private, no-store'})
 
 
 @router.post('/api/chat/message', response_model=None)

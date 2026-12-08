@@ -39,8 +39,8 @@
       return renderer.renderToken(tokens, index, options);
     };
   }
-  const speech = window.speechSynthesis;
-  let speaking = null;
+  const VoiceContext = window.AudioContext || window.webkitAudioContext;
+  let speaking = null, voiceContext, speechCache;
   const icons = {
     copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
     speak: '<path d="M11 5 6 9H3v6h3l5 4V5Zm4 4a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>',
@@ -310,36 +310,15 @@
       }
     });
     actions.append(copy);
-    if (speech && window.SpeechSynthesisUtterance) {
+    if (VoiceContext) {
       const play = text('button', '', 'chat-message-button chat-speak');
+      const voiceLabel = text('span', '', 'chat-voice-label');
+      voiceLabel.hidden = true;
+      voiceLabel.setAttribute('role', 'status');
       play.type = 'button';
       play.dataset.message = message.id;
-      play.addEventListener('click', () => {
-        const active = speaking?.id === message.id;
-        stopSpeech();
-        if (active) return;
-        const words = content.innerText.trim();
-        if (!words) return;
-        const utterance = new SpeechSynthesisUtterance(words);
-        const lang = navigator.language;
-        const voice = speech.getVoices().find(item => item.localService && item.lang === lang);
-        if (voice) utterance.voice = voice;
-        if (lang) utterance.lang = lang;
-        speaking = { id: message.id, utterance };
-        const done = () => {
-          if (speaking?.utterance !== utterance) return;
-          speaking = null;
-          refreshSpeechButtons();
-        };
-        utterance.onend = done;
-        utterance.onerror = () => {
-          if (speaking?.utterance === utterance) status.textContent = 'Read aloud could not start.';
-          done();
-        };
-        refreshSpeechButtons();
-        speech.speak(utterance);
-      });
-      actions.append(play);
+      play.addEventListener('click', () => readAloud(message.id, content.innerText.trim()));
+      actions.append(voiceLabel, play);
     }
     let speaker = message.role === 'user' ? 'You' : 'Stellar';
     if (message.route && Object.hasOwn(groups.model, message.route.model) && Object.hasOwn(groups.effort, message.route.effort)) {
@@ -349,20 +328,73 @@
     return heading;
   }
 
+  async function readAloud(id, words) {
+    const active = speaking?.id === id;
+    stopSpeech();
+    if (!words || active) return;
+    const run = { id, controller: new AbortController(), source: null };
+    speaking = run;
+    refreshSpeechButtons();
+    try {
+      voiceContext ||= new VoiceContext();
+      await voiceContext.resume();
+      if (speaking !== run) return;
+      let bytes = speechCache?.words === words ? speechCache.bytes : null;
+      if (!bytes) {
+        const response = await fetch('/api/chat/speech', {
+          method: 'POST', cache: 'no-store', signal: run.controller.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: Array.from(words).slice(0, 3600).join('') }),
+        });
+        if (!response.ok) throw new Error('Speech request failed');
+        bytes = await response.arrayBuffer();
+      }
+      if (speaking !== run) return;
+      const buffer = await voiceContext.decodeAudioData(bytes.slice(0));
+      if (speaking !== run) return;
+      speechCache = { words, bytes };
+      const source = voiceContext.createBufferSource();
+      source.buffer = buffer;
+      source.connect(voiceContext.destination);
+      source.onended = () => {
+        source.disconnect();
+        if (speaking !== run) return;
+        speaking = null;
+        refreshSpeechButtons();
+      };
+      source.start();
+      run.source = source;
+      refreshSpeechButtons();
+    } catch {
+      if (speaking !== run) return;
+      status.textContent = 'Could not read this message aloud. Try again.';
+      stopSpeech();
+    }
+  }
+
   function stopSpeech() {
     if (!speaking) return;
+    const run = speaking;
     speaking = null;
-    speech.cancel();
+    run.controller.abort();
+    if (run.source) {
+      run.source.onended = null;
+      run.source.stop();
+      run.source.disconnect();
+    }
     refreshSpeechButtons();
   }
 
   function refreshSpeechButtons() {
     for (const button of log.querySelectorAll('.chat-speak')) {
       const playing = button.dataset.message === speaking?.id;
-      button.title = playing ? 'Stop reading' : 'Read aloud';
+      button.title = playing ? 'Stop reading' : 'Read aloud (AI voice)';
       button.setAttribute('aria-label', button.title);
       button.setAttribute('aria-pressed', String(playing));
       button.innerHTML = icon(playing ? 'stop' : 'speak');
+      const label = button.previousElementSibling;
+      label.hidden = !playing;
+      label.textContent = playing ? (speaking.source ? 'AI voice' : 'Preparing AI voice…') : '';
     }
   }
 
@@ -614,6 +646,7 @@
   });
   top.addEventListener('stellar:task-cache-cleared', () => {
     stopSpeech();
+    speechCache = null;
     signedOut = true;
     local.clear();
     drafts.clear();
