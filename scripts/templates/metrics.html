@@ -1,5 +1,5 @@
 <title>Metrics · Stellar</title>
-<link rel="stylesheet" href="/app-assets/metric-notes.css?v=1">
+<link rel="stylesheet" href="/app-assets/metric-notes.css?v=2">
 <div class="wrap metrics-wrap">
   <p class="eyebrow">Stellar</p>
   <h1>Metrics</h1>
@@ -18,20 +18,19 @@
       </div>
     </div>
   </div>
-  <div class="metric-note-tools">
-    <button type="button" id="metric-add-note">Add note</button>
-    <details id="metric-notes" hidden>
-      <summary id="metric-note-count">Notes</summary>
-      <ul id="metric-note-list"></ul>
-    </details>
-    <p id="metric-note-error" role="status" hidden>Could not load notes. <button type="button" id="metric-note-retry">Retry</button></p>
-  </div>
   <p id="metric-status" role="status">Loading your metrics…</p>
   <button type="button" id="metric-retry" hidden>Retry</button>
   <section id="metric-panel" role="tabpanel" aria-label="Metric">
     <div class="metric-loading stellar-loading" aria-hidden="true"><span class="stellar-spinner"></span></div>
     <iframe id="metric-frame" title="Metrics overview"></iframe>
   </section>
+  <div class="metric-note-tools">
+    <details id="metric-notes" hidden>
+      <summary id="metric-note-count">Notes</summary>
+      <ul id="metric-note-list"></ul>
+    </details>
+    <p id="metric-note-error" role="status" hidden>Could not load notes. <button type="button" id="metric-note-retry">Retry</button></p>
+  </div>
   <dialog id="metric-note-editor" aria-labelledby="metric-note-heading">
     <form id="metric-note-form">
       <header>
@@ -52,5 +51,5 @@
     </form>
   </dialog>
 </div>
-<script src="/app-assets/metric-notes.js?v=1" defer></script>
+<script src="/app-assets/metric-notes.js?v=2" defer></script>
 <script src="/app-assets/metrics.js?v=9" defer></script>

@@ -1,9 +1,7 @@
-/* Notes use the metric module's stable ID. Cached notes and chart markers stay
-   visible while the active metric refreshes. Only date context crosses frames. */
+/* Notes use the metric module's stable ID. A chart can open the shared editor
+   at a plotted date; notes and markers stay visible during a refresh. */
 (() => {
   const $ = id => document.getElementById(id);
-  const add = $('metric-add-note');
-  if (!add) return;
   const details = $('metric-notes'), list = $('metric-note-list'), error = $('metric-note-error');
   const editor = $('metric-note-editor'), form = $('metric-note-form'), feedback = $('metric-note-feedback');
   const remove = $('metric-note-delete'), cancel = $('metric-note-close');
@@ -19,7 +17,7 @@
   }
 
   function entry(metric) {
-    if (!store.has(metric)) store.set(metric, { rows: [], checked: 0, request: null, failed: false, day: '' });
+    if (!store.has(metric)) store.set(metric, { rows: [], checked: 0, request: null, failed: false });
     return store.get(metric);
   }
 
@@ -86,15 +84,15 @@
     });
   }
 
-  function open(row) {
+  function open(row, day, trigger = document.activeElement) {
     if (!current || editor.open || working) return;
-    previouslyFocused = document.activeElement;
+    previouslyFocused = trigger;
     form.reset();
     editing = row;
     id = row?.id || crypto.randomUUID();
     $('metric-note-heading').textContent = row ? 'Edit note' : 'Add note';
     $('metric-note-chart').textContent = current.label;
-    start.value = row?.start_day || entry(current.id).day || StellarReports.today();
+    start.value = row?.start_day || day;
     end.value = row && row.end_day !== row.start_day ? row.end_day : '';
     end.min = start.value;
     note.value = row?.note || '';
@@ -142,11 +140,10 @@
     }
   }
 
-  add.addEventListener('click', () => open());
   cancel.addEventListener('click', () => editor.close());
   editor.addEventListener('cancel', event => { if (working) event.preventDefault(); });
   editor.addEventListener('close', () => {
-    (previouslyFocused?.isConnected ? previouslyFocused : add).focus();
+    (previouslyFocused?.isConnected ? previouslyFocused : frame)?.focus({ preventScroll: true });
   });
   start.addEventListener('change', () => { end.min = start.value; });
   form.addEventListener('submit', event => { event.preventDefault(); write(); });
@@ -165,13 +162,13 @@
     for (const state of store.values()) { state.checked = 0; state.request = null; }
     refresh(true);
   });
-  window.stellarMetricNoteDay = (day, source) => {
-    if (current && source === frame.contentWindow && /^\d{4}-\d{2}-\d{2}$/.test(day)) entry(current.id).day = day;
+  window.stellarCreateMetricNote = (day, source, trigger) => {
+    if (current && source === frame.contentWindow && /^\d{4}-\d{2}-\d{2}$/.test(day)) open(null, day, trigger);
   };
   window.stellarOpenMetricNote = (id, source) => {
     if (!current || source !== frame.contentWindow) return;
     const row = entry(current.id).rows.find(item => item.id === id);
-    if (row) open(row);
+    if (row) open(row, null, source.document.activeElement);
   };
   window.stellarMetricAnnotations = {
     select(module, target) {

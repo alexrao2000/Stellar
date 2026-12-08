@@ -2,12 +2,14 @@
   display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px;
   margin-block: 0 12px;
 }
-.metric-note-tools button, .metric-note-tools summary, #metric-note-editor button {
+.metric-note-tools button, .metric-note-tools summary, #metric-note-editor button, button.metric-note-trigger {
   box-sizing: border-box; min-height: 40px; padding: 8px 12px;
   border: 1px solid var(--rule); border-radius: 10px; background: var(--surface-2);
   color: var(--ink); font: inherit; font-size: .86rem; cursor: pointer;
 }
-#metric-add-note::before { content: '+'; margin-inline-end: 6px; }
+button.metric-note-trigger[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+.metric-note-pick-hint { margin: 0 0 8px; font-size: .8rem; color: var(--ink-muted); }
+button.metric-note-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 :where(.metric-note-tools, #metric-note-editor) :is(button, summary, input, textarea):focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
@@ -48,6 +50,6 @@
 }
 #metric-note-editor button:disabled { opacity: .6; cursor: wait; }
 @media (max-width: 440px) {
-  .metric-note-tools button, .metric-note-tools summary, #metric-note-editor button { min-height: 44px; }
+  .metric-note-tools button, .metric-note-tools summary, #metric-note-editor button, button.metric-note-trigger { min-height: 44px; }
   .metric-note-dates { grid-template-columns: minmax(0, 1fr); }
 }

@@ -58,9 +58,17 @@ async function check(engine, mobile) {
     const canvas = frame.locator('canvas');
     await frame.locator('body[data-metric-ready=true]').waitFor();
 
-    await page.getByRole('button', { name: 'Add note' }).click();
+    const width = await canvas.evaluate(node => node.clientWidth);
+    const markerX = 46 + 6 / 21 * (width - 60);
     const editor = page.getByRole('dialog', { name: 'Add note' });
-    await editor.getByLabel('Date', { exact: true }).fill('2026-11-21');
+    await frame.getByRole('button', { name: 'Add note' }).click();
+    await canvas.press('ArrowLeft');
+    await canvas.press('Enter');
+    assert.equal(await editor.getByLabel('Date', { exact: true }).inputValue(), '2026-12-06');
+    await editor.getByRole('button', { name: 'Cancel' }).click();
+    await frame.getByRole('button', { name: 'Add note' }).click();
+    await canvas.click({ position: { x: markerX, y: 60 } });
+    assert.equal(await editor.getByLabel('Date', { exact: true }).inputValue(), '2026-11-22');
     await editor.getByLabel('Through (optional)').fill('2026-11-24');
     await editor.getByRole('textbox', { name: 'Note', exact: true }).fill('Travel changed my routine.');
     assert(await editor.evaluate(node => {
@@ -72,8 +80,6 @@ async function check(engine, mobile) {
     await page.getByText('Travel changed my routine.', { exact: true }).waitFor();
     assert.equal(writes[0].body.metric, 'weight');
 
-    const width = await canvas.evaluate(node => node.clientWidth);
-    const markerX = 46 + 5 / 21 * (width - 60);
     await canvas.click({ position: { x: markerX, y: 8 } });
     const edit = page.getByRole('dialog', { name: 'Edit note' });
     assert.equal(await edit.getByRole('textbox', { name: 'Note', exact: true }).inputValue(), 'Travel changed my routine.');
@@ -104,8 +110,9 @@ async function check(engine, mobile) {
     await page.getByRole('button', { name: 'Task metrics', exact: true }).click();
     await page.getByRole('button', { name: 'Read', exact: true }).click();
     await frame.locator('#heat [data-day="2026-11-24"]').waitFor();
-    await page.getByRole('button', { name: 'Add note' }).click();
-    await editor.getByLabel('Date', { exact: true }).fill('2026-11-24');
+    await frame.getByRole('button', { name: 'Add note' }).click();
+    await frame.locator('#heat [data-day="2026-11-24"]').click();
+    assert.equal(await editor.getByLabel('Date', { exact: true }).inputValue(), '2026-11-24');
     await editor.getByRole('textbox', { name: 'Note', exact: true }).fill('New reading schedule.');
     await editor.getByRole('button', { name: 'Save note' }).click();
     await frame.locator('#heat [data-day="2026-11-24"].has-note').click();

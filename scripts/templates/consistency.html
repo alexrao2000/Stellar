@@ -1,4 +1,5 @@
 <title>Consistency · Stellar</title>
+<link rel="stylesheet" href="/app-assets/metric-notes.css?v=2">
 <style>
 /* Each task opens the 365 local calendar dates ending today unless a period
    is kept for comparison. Explicit years use Jan–Dec. Whole-week padding stays
@@ -126,6 +127,8 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 .heatgrid i.d.future { background: transparent; box-shadow: inset 0 0 0 1px var(--rule); }
 .heatgrid i.d.blank { background: transparent; }
 .heatgrid i.d.has-note { outline: 1px solid var(--trend, #dab16b); outline-offset: -1px; cursor: pointer; }
+.heatgrid[data-picking-note] [data-day] { cursor: crosshair; }
+.heatgrid i.d.note-day { outline: 2px solid var(--accent); }
 
 .years { display: flex; flex-direction: column; gap: 4px; flex: 0 0 auto; }
 .years button {
@@ -199,9 +202,11 @@ button:focus-visible, select:focus-visible, input:focus-visible {
         <button type="button" id="heat-rolling" aria-pressed="true" title="Show the 365 days ending today">Past 365 days</button>
         <label title="Keep the same period when switching tasks"><input type="checkbox" id="heat-keep-period"> Keep period</label>
         <span id="heat-year-note" role="status" aria-live="polite"></span>
+        <button type="button" id="heat-add-note" class="metric-note-trigger" aria-pressed="false" hidden>Add note</button>
       </div>
+      <p id="heat-note-hint" class="metric-note-pick-hint" role="status" hidden></p>
       <div class="heatwrap">
-        <div class="heatscroll"><div class="heatgrid" id="heat" role="img" aria-label="Completion by day"></div></div>
+        <div class="heatscroll"><div class="heatgrid" id="heat" role="img" aria-label="Completion by day" tabindex="-1" aria-describedby="heat-note-hint"></div></div>
         <div class="years" id="years"></div>
       </div>
       <div class="heat-inspector">
@@ -401,19 +406,61 @@ button:focus-visible, select:focus-visible, input:focus-visible {
     } catch (e) {}
   }
   function currentHeatRows() { return byTitle[document.getElementById('task').value] || []; }
-  var annotations = [];
+  var annotations = [], pickingNote = false, noteDay;
+  var heat = document.getElementById('heat');
+  var noteButton = document.getElementById('heat-add-note');
+  var noteHint = document.getElementById('heat-note-hint');
+
   function paintMetricNotes() {
-    document.querySelectorAll('#heat [data-day]').forEach(function (cell) {
+    heat.querySelectorAll('[data-day]').forEach(function (cell) {
       var day = cell.dataset.day;
       cell.classList.toggle('has-note', annotations.some(function (note) { return note.start_day <= day && day <= note.end_day; }));
+      cell.classList.toggle('note-day', pickingNote && day === noteDay);
     });
   }
+
+  function showNoteDay(day) {
+    noteDay = day < heat.dataset.start ? heat.dataset.start : day > heat.dataset.end ? heat.dataset.end : day;
+    noteHint.textContent = 'Choose a day on the heatmap or press Enter for ' + new Date(noteDay + 'T00:00:00Z')
+      .toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) + '.';
+    paintMetricNotes();
+  }
+
+  function setNoteMode(active) {
+    pickingNote = active;
+    noteButton.setAttribute('aria-pressed', String(active));
+    noteHint.hidden = !active;
+    heat.toggleAttribute('data-picking-note', active);
+    if (active) {
+      showNoteDay(document.getElementById('heat-day').value || heat.dataset.end);
+      heat.focus({ preventScroll: true });
+      heat.querySelector('.note-day')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    } else paintMetricNotes();
+  }
+
+  function createNote(day) {
+    setNoteMode(false);
+    parent.stellarCreateMetricNote?.(day, window, noteButton);
+  }
+
+  noteButton.addEventListener('click', function () { setNoteMode(!pickingNote); });
+  heat.addEventListener('keydown', function (event) {
+    if (!pickingNote) return;
+    if (event.key === 'Enter') { event.preventDefault(); createNote(noteDay); return; }
+    if (event.key === 'Escape') { event.preventDefault(); setNoteMode(false); noteButton.focus(); return; }
+    var days = { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!days) return;
+    event.preventDefault();
+    showNoteDay(fmtDay(parseDay(noteDay) + days * DAY));
+    heat.querySelector('.note-day')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+
   window.stellarMetricNotes = function (rows) { annotations = rows; paintMetricNotes(); };
-  document.getElementById('heat').addEventListener('click', function (event) {
+  heat.addEventListener('click', function (event) {
     if (!BOOT.embedded || parent === window) return;
     var day = event.target.dataset.day;
     if (!day) return;
-    parent.stellarMetricNoteDay?.(day, window);
+    if (pickingNote) { createNote(day); return; }
     var note = annotations.find(function (note) { return note.start_day <= day && day <= note.end_day; });
     if (note) parent.stellarOpenMetricNote?.(note.id, window);
   });
@@ -518,7 +565,8 @@ button:focus-visible, select:focus-visible, input:focus-visible {
       }
     }
     host.innerHTML = out.join('');
-    paintMetricNotes();
+    noteButton.hidden = !BOOT.embedded || window === parent;
+    if (pickingNote) showNoteDay(noteDay); else paintMetricNotes();
     HEAT_RESET_VIEW = false;
     if (resetView || followEnd) requestAnimationFrame(function () { scroll.scrollLeft = rolling ? scroll.scrollWidth - scroll.clientWidth : 0; });
   }
