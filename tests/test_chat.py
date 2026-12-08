@@ -18,6 +18,39 @@ def test_chat_requires_an_authenticated_request(monkeypatch):
         response = client.post('/api/chat/title', headers={'Origin': 'https://stellar.example'},
                                json={'opening': 'Hello'})
         assert response.status_code == 401
+        response = client.post('/api/chat/speech', headers={'Origin': 'https://stellar.example'},
+                               json={'text': 'Hello'})
+        assert response.status_code == 401
+
+
+@pytest.mark.parametrize('provider_status', [200, 503])
+def test_read_aloud_returns_private_audio(monkeypatch, provider_status):
+    monkeypatch.setenv('AUTH_ENABLED', 'false')
+    monkeypatch.delenv('VERCEL', raising=False)
+    monkeypatch.setenv('OPENAI_API_KEY', 'fixture')
+
+    def speech(request):
+        assert request.url == httpx.URL('https://api.openai.com/v1/audio/speech')
+        assert request.headers['authorization'] == 'Bearer fixture'
+        body = json.loads(request.content)
+        assert body['input'] == 'Find time to take a walk.'
+        assert body['voice'] == 'marin' and body['model'] == 'gpt-4o-mini-tts'
+        assert body['response_format'] == 'mp3'
+        return httpx.Response(provider_status, content=b'fixture-audio')
+
+    monkeypatch.setattr(chat, 'httpx', SimpleNamespace(
+        AsyncClient=lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(speech), **kwargs),
+        Timeout=httpx.Timeout, HTTPError=httpx.HTTPError,
+    ))
+    with TestClient(server.app) as client:
+        assert client.post('/api/chat/speech', json={'text': ' '}).status_code == 422
+        assert client.post('/api/chat/speech', json={'text': 'a' * 3601}).status_code == 422
+        response = client.post('/api/chat/speech', json={'text': 'Find time to take a walk.'})
+        assert response.status_code == provider_status
+        if response.is_success:
+            assert response.headers['content-type'] == 'audio/mpeg'
+            assert response.headers['cache-control'] == 'private, no-store'
+            assert response.content == b'fixture-audio'
 
 
 @pytest.mark.parametrize(('status', 'candidate', 'expected'), [

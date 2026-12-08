@@ -23,20 +23,22 @@ async function check(engine, mobile) {
     await page.clock.setFixedTime(new Date(hour(12) * 1000));
     const errors = [];
     const sends = [];
+    const speech = [];
     const titles = [];
     page.on('pageerror', error => errors.push(error.message));
     await context.addInitScript(({ data, at }) => {
       localStorage.setItem('stellar:weather:theme', 'true');
       localStorage.setItem('stellar:weather:place', JSON.stringify({ name: 'Demo City', latitude: 10, longitude: 20 }));
       localStorage.setItem('stellar:weather:forecast', JSON.stringify({ key: '10,20', at, data }));
-      window.messageActions = { copied: '', spoken: '', stops: 0 };
+      window.messageActions = { copied: '', plays: 0, stops: 0 };
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { messageActions.copied = value; } } });
-      Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
-        getVoices: () => [],
-        speak: utterance => { messageActions.spoken = utterance.text; },
-        cancel: () => { messageActions.stops++; },
-      } });
-      window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+      window.AudioContext = class {
+        async resume() {}
+        async decodeAudioData(bytes) { return bytes; }
+        createBufferSource() { return {
+          connect() {}, disconnect() {}, start() { messageActions.plays++; }, stop() { messageActions.stops++; },
+        }; }
+      };
     }, { data: forecast(0), at: hour(12) * 1000 });
     let release, releaseTitle, failNext = false, nextDayBusy = false;
     const bookings = [];
@@ -45,6 +47,10 @@ async function check(engine, mobile) {
     await context.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== base) return route.abort();
+      if (url.pathname === '/api/chat/speech') {
+        speech.push(route.request().postDataJSON().text);
+        return route.fulfill({ contentType: 'audio/mpeg', body: 'fixture-audio' });
+      }
       if (url.pathname === '/api/chat/title') {
         titles.push(route.request().postDataJSON());
         await firstTitle;
@@ -151,11 +157,16 @@ async function check(engine, mobile) {
     await page.getByRole('status').filter({ hasText: 'Message copied.' }).waitFor();
     assert.equal(await page.evaluate(() => messageActions.copied), formattedReply);
     await assistant.getByRole('button', { name: 'Read aloud' }).click();
-    const spoken = await page.evaluate(() => messageActions.spoken);
+    await assistant.getByText('AI voice', { exact: true }).waitFor();
+    const spoken = speech.at(-1);
     assert.match(spoken, /Walk first/);
     assert.doesNotMatch(spoken, /\*\*|##/);
     await assistant.getByRole('button', { name: 'Stop reading' }).click();
     assert.equal(await page.evaluate(() => messageActions.stops), 1);
+    await assistant.getByRole('button', { name: 'Read aloud' }).click();
+    await assistant.getByText('AI voice', { exact: true }).waitFor();
+    assert.equal(speech.length, 1, 'Replay reuses the most recently generated audio');
+    await assistant.getByRole('button', { name: 'Stop reading' }).click();
     const surfaces = await page.evaluate(() => Object.fromEntries(
       ['.stellar-chat', '.chat-conversation', '.chat-messages'].map(selector => {
         const style = getComputedStyle(document.querySelector(selector));
@@ -192,9 +203,12 @@ async function check(engine, mobile) {
     const fill = node => getComputedStyle(node).backgroundColor;
     assert.equal(await history.evaluate(fill), 'rgba(0, 0, 0, 0)');
     assert.equal(await history.locator('.chat-threads').evaluate(fill), 'rgba(0, 0, 0, 0)');
-    for (const selector of ['h2', 'header button', '.chat-thread[aria-current]']) {
+    assert.equal(await history.locator('h2').evaluate(fill), 'rgba(0, 0, 0, 0)');
+    for (const selector of ['header button', '.chat-thread[aria-current]']) {
       assert.notEqual(await history.locator(selector).evaluate(fill), 'rgba(0, 0, 0, 0)', selector);
     }
+    const newChat = history.getByRole('button', { name: 'New chat' });
+    assert.equal((await newChat.boundingBox()).width, mobile ? 44 : 32);
     const title = history.getByRole('button', { name: headline, exact: true });
     const viewport = title.locator('.chat-thread-viewport[data-overflow]');
     await viewport.waitFor();
