@@ -8,6 +8,7 @@
   const tabs = document.getElementById('metric-tabs');
   if (!tabs) return;
   const initialFrame = document.getElementById('metric-frame');
+  const notes = window.stellarMetricAnnotations;
   let frame = initialFrame, activeView = null;
   const panel = document.getElementById('metric-panel');
   const status = document.getElementById('metric-status');
@@ -90,6 +91,7 @@
     view.ready = true; view.failed = failed; clearTimeout(view.timer); view.resolve();
     if (view !== activeView || leaving) return;
     if (firstReady && !failed) { try { view.frame.contentWindow.stellarMetricActivate?.(); } catch {} }
+    if (firstReady && !failed) notes?.paint(view.frame);
     showActiveState();
     if (!catalogReady && !busy && !catalogError) load(true);
     scheduleWarm();
@@ -180,6 +182,7 @@
     if (frame !== view.frame) { frame.hidden = true; frame.removeAttribute('id'); }
     frame = view.frame; activeView = view;
     frame.id = 'metric-frame'; frame.hidden = false;
+    if (changedView) notes?.select(module, frame);
     try {
       if (changedView && frame.contentWindow.stellarMetricActivate) frame.contentWindow.stellarMetricActivate();
       else frame.contentWindow.dispatchEvent(new Event('stellar:report-clock'));

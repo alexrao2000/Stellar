@@ -1,4 +1,5 @@
 <title>Consistency · Stellar</title>
+<link rel="stylesheet" href="/app-assets/metric-notes.css?v=3">
 <style>
 /* Each task opens the 365 local calendar dates ending today unless a period
    is kept for comparison. Explicit years use Jan–Dec. Whole-week padding stays
@@ -125,6 +126,9 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 .heatgrid i.d.skip { background: color-mix(in srgb, var(--ink-muted) 25%, transparent); }
 .heatgrid i.d.future { background: transparent; box-shadow: inset 0 0 0 1px var(--rule); }
 .heatgrid i.d.blank { background: transparent; }
+.heatgrid i.d.has-note { outline: 1px solid var(--trend, #dab16b); outline-offset: -1px; cursor: pointer; }
+.heatgrid[data-date-selectable] [data-day] { cursor: pointer; }
+.heatgrid i.d.note-day { outline: 2px solid var(--accent); }
 
 .years { display: flex; flex-direction: column; gap: 4px; flex: 0 0 auto; }
 .years button {
@@ -200,8 +204,13 @@ button:focus-visible, select:focus-visible, input:focus-visible {
         <span id="heat-year-note" role="status" aria-live="polite"></span>
       </div>
       <div class="heatwrap">
-        <div class="heatscroll"><div class="heatgrid" id="heat" role="img" aria-label="Completion by day"></div></div>
+        <div class="heatscroll"><div class="heatgrid" id="heat" role="img" aria-label="Completion by day" tabindex="-1" aria-describedby="heat-date-label"></div></div>
         <div class="years" id="years"></div>
+      </div>
+      <div class="metric-date-detail" id="heat-date" hidden>
+        <strong id="heat-date-label" role="status"></strong>
+        <button type="button" id="heat-edit-note" class="metric-note-trigger" hidden>Edit note</button>
+        <button type="button" id="heat-add-note" class="metric-note-trigger">Add note</button>
       </div>
       <div class="heat-inspector">
         <label for="heat-day">Inspect day <input type="date" id="heat-day"></label>
@@ -400,6 +409,76 @@ button:focus-visible, select:focus-visible, input:focus-visible {
     } catch (e) {}
   }
   function currentHeatRows() { return byTitle[document.getElementById('task').value] || []; }
+  var annotations = [], noteDay = '';
+  var heat = document.getElementById('heat');
+  var heatDateDetail = document.getElementById('heat-date');
+  var noteButton = document.getElementById('heat-add-note');
+  var editButton = document.getElementById('heat-edit-note');
+  var canAnnotate = BOOT.embedded && parent !== window;
+  heat.toggleAttribute('data-date-selectable', canAnnotate);
+  if (canAnnotate) heat.tabIndex = 0;
+
+  function noteAt(day) {
+    return annotations.find(function (note) { return note.start_day <= day && day <= note.end_day; });
+  }
+
+  function paintMetricNotes() {
+    heat.querySelectorAll('[data-day]').forEach(function (cell) {
+      var day = cell.dataset.day;
+      cell.classList.toggle('has-note', !!noteAt(day));
+      cell.classList.toggle('note-day', day === noteDay);
+    });
+    editButton.hidden = !noteAt(noteDay);
+  }
+
+  function selectDate(day) {
+    noteDay = day < heat.dataset.start ? heat.dataset.start : day > heat.dataset.end ? heat.dataset.end : day;
+    var reading = currentHeatRows().find(function (row) { return row.day === noteDay; });
+    var status = !reading ? 'Not scheduled' : noteDay > TODAY ? 'Upcoming'
+      : StellarReports.labels[StellarReports.state(reading)];
+    var date = new Date(noteDay + 'T00:00:00Z').toLocaleDateString([], {
+      month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+    });
+    document.getElementById('heat-date-label').textContent = date + ' · ' + status;
+    heatDateDetail.hidden = false;
+    paintMetricNotes();
+  }
+
+  function clearDate() {
+    noteDay = '';
+    heatDateDetail.hidden = true;
+    paintMetricNotes();
+  }
+
+  noteButton.addEventListener('click', function () {
+    if (noteDay) parent.stellarCreateMetricNote?.(noteDay, window, noteButton);
+  });
+  editButton.addEventListener('click', function () {
+    var note = noteAt(noteDay);
+    if (note) parent.stellarOpenMetricNote?.(note.id, window);
+  });
+  heat.addEventListener('keydown', function (event) {
+    if (!canAnnotate) return;
+    if (event.key === 'Escape') { clearDate(); return; }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (noteDay) noteButton.focus(); else selectDate(heat.dataset.end);
+      return;
+    }
+    var days = { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!days) return;
+    event.preventDefault();
+    selectDate(fmtDay(parseDay(noteDay || heat.dataset.end) + days * DAY));
+    heat.querySelector('.note-day')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+  heatDateDetail.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') { clearDate(); heat.focus({ preventScroll: true }); }
+  });
+
+  window.stellarMetricNotes = function (rows) { annotations = rows; paintMetricNotes(); };
+  heat.addEventListener('click', function (event) {
+    if (canAnnotate && event.target.dataset.day) selectDate(event.target.dataset.day);
+  });
   readHeatPreference(true);
 
   function heatYears(rows) {
@@ -501,6 +580,7 @@ button:focus-visible, select:focus-visible, input:focus-visible {
       }
     }
     host.innerHTML = out.join('');
+    if (noteDay && noteDay >= firstDay && noteDay <= lastDay) selectDate(noteDay); else clearDate();
     HEAT_RESET_VIEW = false;
     if (resetView || followEnd) requestAnimationFrame(function () { scroll.scrollLeft = rolling ? scroll.scrollWidth - scroll.clientWidth : 0; });
   }
@@ -566,7 +646,7 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 
       var future = ROWS.filter(function (r) { return r.day > TODAY; }).length;
       document.getElementById('note').innerHTML =
-        '<b>Read-only.</b> ' + ROWS.length.toLocaleString() + ' scheduled records. ' +
+        ROWS.length.toLocaleString() + ' scheduled records. ' +
         future.toLocaleString() + ' fall after today and are excluded. Optional tasks show frequency. Unreported outcomes are counted separately.';
 
       summary();

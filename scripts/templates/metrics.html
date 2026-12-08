@@ -1,4 +1,5 @@
 <title>Metrics · Stellar</title>
+<link rel="stylesheet" href="/app-assets/metric-notes.css?v=3">
 <div class="wrap metrics-wrap">
   <p class="eyebrow">Stellar</p>
   <h1>Metrics</h1>
@@ -23,5 +24,32 @@
     <div class="metric-loading stellar-loading" aria-hidden="true"><span class="stellar-spinner"></span></div>
     <iframe id="metric-frame" title="Metrics overview"></iframe>
   </section>
+  <div class="metric-note-tools">
+    <details id="metric-notes" hidden>
+      <summary id="metric-note-count">Notes</summary>
+      <ul id="metric-note-list"></ul>
+    </details>
+    <p id="metric-note-error" role="status" hidden>Could not load notes. <button type="button" id="metric-note-retry">Retry</button></p>
+  </div>
+  <dialog id="metric-note-editor" aria-labelledby="metric-note-heading">
+    <form id="metric-note-form">
+      <header>
+        <h2 id="metric-note-heading">Add note</h2>
+        <p id="metric-note-chart"></p>
+      </header>
+      <div class="metric-note-dates">
+        <label>Date <input type="date" name="start_day" required></label>
+        <label>Through (optional) <input type="date" name="end_day"></label>
+      </div>
+      <label>Note <textarea name="note" rows="4" maxlength="600" required placeholder="What changed around this time?"></textarea></label>
+      <p id="metric-note-feedback" role="status" hidden></p>
+      <footer>
+        <button type="button" id="metric-note-delete" hidden>Delete note</button>
+        <button type="button" id="metric-note-close">Cancel</button>
+        <button type="submit" class="metric-note-save">Save note</button>
+      </footer>
+    </form>
+  </dialog>
 </div>
-<script src="/app-assets/metrics.js?v=8" defer></script>
+<script src="/app-assets/metric-notes.js?v=2" defer></script>
+<script src="/app-assets/metrics.js?v=9" defer></script>
