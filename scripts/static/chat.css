@@ -144,20 +144,17 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
   mask-image: linear-gradient(to right, #000 calc(100% - var(--chat-thread-fade, 16px)), transparent);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .chat-thread:is(:hover,:focus-visible,[aria-current]) .chat-thread-viewport[data-overflow] {
-    animation: chat-thread-edge var(--chat-thread-pan-time) linear infinite;
+  .chat-thread-label { transition: transform 320ms ease-out; }
+  .chat-thread-viewport { transition: --chat-thread-fade 180ms ease-out; }
+  .chat-thread-viewport[data-panning] .chat-thread-label {
+    transition: transform var(--chat-thread-pan-time) ease-in-out;
   }
-  .chat-thread:is(:hover,:focus-visible,[aria-current]) .chat-thread-viewport[data-overflow] .chat-thread-label {
-    animation: chat-thread-pan var(--chat-thread-pan-time) linear infinite;
+  .chat-thread-viewport[data-pan-end] {
+    --chat-thread-fade: 0px;
+    transition-delay: calc(var(--chat-thread-pan-time) - 180ms);
   }
-  @keyframes chat-thread-pan {
-    0%, 14% { transform: translateX(0); }
-    72%, 86% { transform: translateX(calc(-1 * var(--chat-thread-distance))); }
-    100% { transform: translateX(-100%); }
-  }
-  @keyframes chat-thread-edge {
-    0%, 68% { --chat-thread-fade: 16px; }
-    72%, 100% { --chat-thread-fade: 0px; }
+  .chat-thread-viewport[data-pan-end] .chat-thread-label {
+    transform: translateX(calc(-1 * var(--chat-thread-distance)));
   }
 }
 :is(.chat-history, .chat-history-panel) :is(.chat-thread:hover, .chat-thread[aria-current], header button:hover) {

@@ -200,27 +200,42 @@ async function check(engine, mobile) {
     await viewport.waitFor();
     assert.equal(await title.getAttribute('title'), headline);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    const pan = await viewport.evaluate(edge => {
-      const label = edge.firstElementChild;
-      const animations = [...edge.getAnimations(), ...label.getAnimations()];
-      if (animations.length !== 2) return null;
-      const move = fraction => {
-        animations.forEach(animation => {
-          animation.pause();
-          animation.currentTime = fraction * animation.effect.getTiming().duration;
-        });
-        const transform = getComputedStyle(label).transform;
-        return [transform === 'none' ? 0 : new DOMMatrix(transform).m41,
-          parseFloat(getComputedStyle(edge).getPropertyValue('--chat-thread-fade'))];
-      };
-      return { distance: label.offsetWidth - edge.clientWidth, start: move(.1), end: move(.8),
-        exit: move(.99), loop: move(1.1) };
+    const edge = await viewport.elementHandle();
+    const sample = node => {
+      const label = node.firstElementChild, transform = getComputedStyle(label).transform;
+      return { x: transform === 'none' ? 0 : new DOMMatrix(transform).m41,
+        fade: parseFloat(getComputedStyle(node).getPropertyValue('--chat-thread-fade')) };
+    };
+    const distance = await edge.evaluate(node => {
+      node.dataset.panTime = 650;
+      node.style.setProperty('--chat-thread-pan-time', '650ms');
+      return node.firstElementChild.offsetWidth - node.clientWidth;
     });
-    assert(pan, 'Overflowing titles pan when motion is enabled');
-    assert.deepEqual(pan.start, [0, 16]);
-    assert.deepEqual(pan.end, [-pan.distance, 0]);
-    assert(pan.exit[0] < pan.end[0] && pan.exit[1] === 0, 'The title continues off the left edge before restarting');
-    assert.deepEqual(pan.loop, [0, 16]);
+    assert.equal(await edge.getAttribute('data-panning'), null, 'The selected title is stationary until engaged');
+    assert.deepEqual(await edge.evaluate(sample), { x: 0, fade: 16 });
+    if (!mobile) {
+      await title.hover();
+      const waitFor = async condition => {
+        for (let i = 0; i < 90; i++) {
+          const state = await edge.evaluate(sample);
+          if (condition(state)) return;
+          await page.waitForTimeout(25);
+        }
+        throw new Error('Conversation title did not reach the expected position.');
+      };
+      await waitFor(({ x, fade }) => Math.abs(x + distance) < .5 && fade < .5);
+      await waitFor(({ x, fade }) => x > -distance + 8 && x < -8 && fade > 8);
+      await page.mouse.move(1, 1);
+      await waitFor(({ x, fade }) => Math.abs(x) < .5 && fade > 15);
+      assert.equal(await edge.getAttribute('data-panning'), null, 'Leaving the title stops the cycle');
+      await history.getByRole('button', { name: 'New chat' }).focus();
+      await page.keyboard.press('Tab');
+      assert.equal(await edge.getAttribute('data-panning'), '', 'Keyboard focus can also start the pan');
+      await title.blur();
+    } else {
+      await page.waitForTimeout(400);
+      assert.deepEqual(await edge.evaluate(sample), { x: 0, fade: 16 }, 'Touch-only history stays still');
+    }
     await page.emulateMedia({ reducedMotion: 'reduce' });
     releaseTitle();
     await history.getByRole('button', { name: shortTitle, exact: true }).waitFor();

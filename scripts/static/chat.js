@@ -165,20 +165,58 @@
   }
 
   const titleMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const titleHover = matchMedia('(hover: hover)');
+  const titlePans = new Map();
+
+  function resetTitlePan(viewport) {
+    clearTimeout(titlePans.get(viewport));
+    titlePans.delete(viewport);
+    viewport.removeAttribute('data-panning');
+    viewport.removeAttribute('data-pan-end');
+  }
+
+  function syncTitlePan(viewport) {
+    const button = viewport.parentElement;
+    const overflow = viewport.hasAttribute('data-overflow');
+    button.title = overflow && titleMotion.matches ? viewport.textContent : '';
+    const engaged = button.matches(':focus-visible') || titleHover.matches && button.matches(':hover');
+    if (titleMotion.matches || !overflow || !engaged) {
+      resetTitlePan(viewport);
+      return;
+    }
+    if (titlePans.has(viewport)) return;
+    viewport.setAttribute('data-panning', '');
+    const schedule = delay => titlePans.set(viewport, setTimeout(() => {
+      viewport.toggleAttribute('data-pan-end');
+      schedule(Number(viewport.dataset.panTime) + 650);
+    }, delay));
+    schedule(320);
+  }
+
+  for (const preference of [titleMotion, titleHover]) {
+    preference.addEventListener('change', () => {
+      document.querySelectorAll('.chat-thread-viewport').forEach(syncTitlePan);
+    });
+  }
+
   const titleSizes = new ResizeObserver(entries => {
     for (const { target } of entries) {
       const distance = target.firstElementChild.offsetWidth - target.clientWidth;
       const overflow = target.clientWidth > 0 && distance > 0;
       target.toggleAttribute('data-overflow', overflow);
-      target.parentElement.title = overflow && titleMotion.matches ? target.textContent : '';
-      if (!overflow) continue;
-      target.style.setProperty('--chat-thread-distance', distance + 'px');
-      target.style.setProperty('--chat-thread-pan-time', Math.min(14, Math.max(3.5, distance / 22)) + 's');
+      if (overflow) {
+        const duration = Math.min(6500, Math.max(650, distance * 27));
+        target.dataset.panTime = duration;
+        target.style.setProperty('--chat-thread-distance', distance + 'px');
+        target.style.setProperty('--chat-thread-pan-time', duration + 'ms');
+      }
+      syncTitlePan(target);
     }
   });
 
   function renderHistory(rows) {
     titleSizes.disconnect();
+    titlePans.forEach((_, viewport) => resetTitlePan(viewport));
     for (const list of historyLists) {
       list.replaceChildren();
       for (const item of rows) {
@@ -188,6 +226,9 @@
         viewport.append(text('span', item.title, 'chat-thread-label'));
         button.append(viewport);
         titleSizes.observe(viewport);
+        for (const event of ['pointerenter', 'pointerleave', 'focus', 'blur']) {
+          button.addEventListener(event, () => syncTitlePan(viewport));
+        }
         if (item.id === current) button.setAttribute('aria-current', 'true');
         button.addEventListener('click', () => {
           select(item.id);
@@ -580,6 +621,7 @@
     log.replaceChildren();
     historyLists.forEach(list => list.replaceChildren());
     titleSizes.disconnect();
+    titlePans.forEach((_, viewport) => resetTitlePan(viewport));
     modelMenu.hidden = true;
     input.value = '';
     input.disabled = true;
