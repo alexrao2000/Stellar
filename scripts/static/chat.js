@@ -13,7 +13,9 @@
   const preferencesKey = prefix + 'preferences';
   const titleJobs = top.stellarChatTitleJobs ||= new Set();
   const local = new Map();
-  const pending = new Set();
+  const pending = new Map();
+  const openActivity = new Set();
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const drafts = new Map();
   const failed = new Map();
   const applyingPlans = new Set();
@@ -44,6 +46,8 @@
   let speaking = null, voiceContext, speechCache;
   const icons = {
     copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+    copied: '<path d="m5 12 4 4L19 6"/>',
+    copyError: '<path d="M12 6v7m0 4v1"/>',
     speak: '<path d="M11 5 6 9H3v6h3l5 4V5Zm4 4a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>',
     stop: '<rect x="7" y="7" width="10" height="10" rx="2"/>',
   };
@@ -258,21 +262,185 @@
       const block = text('article', '', 'chat-message chat-' + message.role);
       const bubble = text('div', '', 'chat-bubble');
       const content = text('div', '', 'chat-message-text');
-      if (markdown) content.innerHTML = markdown.render(message.content);
-      else {
-        content.setAttribute('data-plain', '');
-        content.append(text('p', message.content));
-      }
-      bubble.append(messageHeader(message, content), content);
+      paintMessage(content, message.content);
+      bubble.append(messageHeader(message, content));
+      if (message.activity?.length) bubble.append(activityPanel(message.id, message.activity));
+      bubble.append(content);
       for (const action of message.actions || []) bubble.append(actionCard(row.id, message.id, action));
       if (message.plan) bubble.append(planCard(row.id, message.id, message.plan));
       block.append(bubble);
       log.append(block);
     }
+    const stream = pending.get(current);
+    if (stream) log.append(mountReply(stream));
     refreshSpeechButtons();
-    status.textContent = pending.has(current) ? 'Stellar is thinking…' : failed.get(current)?.error || '';
+    status.textContent = failed.get(current)?.error || '';
     updateComposer();
     if (conversation) log.scrollTop = follow ? log.scrollHeight : offset;
+  }
+
+  function paintMessage(node, value) {
+    if (markdown) node.innerHTML = markdown.render(value);
+    else {
+      node.setAttribute('data-plain', '');
+      node.textContent = value;
+    }
+  }
+
+  function activityPanel(id, entries, stream = null) {
+    const panel = text('details', '', 'chat-activity');
+    const summary = text('summary', stream ? 'Stellar is thinking…' : 'Activity');
+    const list = text('ul', '', 'chat-activity-list');
+    panel.open = stream ? stream.open : openActivity.has(id);
+    panel.append(summary, list);
+    panel.addEventListener('toggle', () => {
+      if (!panel.isConnected) return;
+      if (stream) stream.open = panel.open;
+      else if (panel.open) openActivity.add(id);
+      else openActivity.delete(id);
+    });
+    paintActivity(panel, entries);
+    return panel;
+  }
+
+  function paintActivity(panel, entries) {
+    const list = panel.querySelector('ul');
+    list.replaceChildren(...Array.from(entries, entry => {
+      const row = text('li', '', 'chat-activity-entry');
+      if (entry.type === 'summary') {
+        row.append(text('strong', 'Reasoning summary'));
+        const body = text('div', '', 'chat-message-text');
+        paintMessage(body, entry.text);
+        row.append(body);
+      } else {
+        const state = { running: 'Running', done: 'Done', failed: 'Couldn’t complete' }[entry.status];
+        row.append(text('span', entry.label), text('small', state, 'chat-activity-state'));
+        row.dataset.state = entry.status;
+      }
+      return row;
+    }));
+  }
+
+  function mountReply(stream) {
+    const block = text('article', '', 'chat-message chat-assistant chat-live-reply');
+    const bubble = text('div', '', 'chat-bubble');
+    const header = text('div', 'Stellar', 'chat-speaker');
+    const panel = activityPanel(stream.id, stream.activity.values(), stream);
+    const content = text('div', '', 'chat-message-text');
+    block.setAttribute('aria-live', 'off');
+    block.setAttribute('aria-busy', 'true');
+    stream.view = { block, panel, content };
+    bubble.append(header, panel, content);
+    block.append(bubble);
+    paintReply(stream);
+    return block;
+  }
+
+  function paintReply(stream) {
+    const { panel, content } = stream.view;
+    panel.hidden = Boolean(stream.target && !stream.activity.size);
+    panel.querySelector('summary').textContent = stream.activity.size ? 'Activity' : 'Stellar is thinking…';
+    paintMessage(content, stream.shown);
+  }
+
+  function revealReply(stream) {
+    if (stream.frame) return;
+    stream.frame = requestAnimationFrame(() => {
+      stream.frame = 0;
+      const visible = stream.view?.block.isConnected;
+      const remaining = stream.target.length - stream.shown.length;
+      let end = stream.target.length;
+      if (visible && !reducedMotion.matches && remaining > 0) {
+        end = stream.shown.length + Math.max(2, Math.ceil(remaining / 4));
+        if (/^[\uDC00-\uDFFF]$/.test(stream.target[end] || '')) end += 1;
+      }
+      stream.shown = stream.target.slice(0, end);
+      if (visible) {
+        const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+        if (stream.activityDirty) paintActivity(stream.view.panel, stream.activity.values());
+        paintReply(stream);
+        if (follow) log.scrollTop = log.scrollHeight;
+      }
+      stream.activityDirty = false;
+      if (stream.shown !== stream.target) revealReply(stream);
+    });
+  }
+
+  function streamUpdate(stream, event) {
+    if (event.type === 'text') {
+      stream.target = (stream.target + event.delta).slice(0, 3000);
+      revealReply(stream);
+    } else if (event.type === 'reset') {
+      stream.target = stream.shown = '';
+      revealReply(stream);
+    } else if (event.type === 'tool' || event.type === 'summary') {
+      const key = event.type + ':' + event.id;
+      if (stream.activity.size >= 20 && !stream.activity.has(key)) return;
+      if (event.type === 'summary') {
+        const value = event.text ?? (stream.activity.get(key)?.text || '') + event.delta;
+        stream.activity.set(key, { type: 'summary', text: value.slice(0, 2000) });
+      } else {
+        stream.activity.set(key, { type: 'tool', label: event.label, status: event.status });
+      }
+      stream.activityDirty = true;
+      revealReply(stream);
+    }
+  }
+
+  async function finishPreview(stream, answer) {
+    const view = stream.view;
+    if (!view?.block.isConnected || reducedMotion.matches || document.hidden) return;
+    const completingText = Boolean(stream.target && stream.shown !== answer);
+    if (completingText) {
+      stream.target = answer;
+      if (!answer.startsWith(stream.shown)) stream.shown = '';
+      revealReply(stream);
+    }
+    const list = view.panel.querySelector('ul');
+    const height = view.panel.open ? list.getBoundingClientRect().height : 0;
+    if (height) {
+      list.animate([{ maxHeight: height + 'px', opacity: 1 }, { maxHeight: '0px', opacity: 0 }],
+        { duration: 160, easing: 'ease-out', fill: 'forwards' });
+    }
+    if (height || completingText) await new Promise(resolve => setTimeout(resolve, 160));
+  }
+
+  async function requestReply(body, stream) {
+    const response = await fetch('/api/chat/message', {
+      method: 'POST', cache: 'no-store', signal: stream.controller.signal,
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok || !response.headers.get('content-type')?.includes('text/event-stream')) {
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && typeof data.text === 'string') return data;
+      throw new Error(typeof data.detail === 'string' ? data.detail : 'Stellar could not start this reply.');
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let reply;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        buffer += decoder.decode(value, { stream: !done });
+        const lines = buffer.split('\n');
+        buffer = lines.pop();
+        for (const line of lines) {
+          if (!line.startsWith('data:')) continue;
+          const event = JSON.parse(line.slice(5));
+          if (event.type === 'done') reply = event.reply;
+          if (event.type === 'error') throw new Error(event.message);
+          streamUpdate(stream, event);
+        }
+        if (done && reply) return reply;
+        if (done) break;
+      }
+      throw new Error('The reply was interrupted. Send your message again to retry.');
+    } finally {
+      reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
   }
 
   function description(action) {
@@ -302,15 +470,31 @@
     copy.title = 'Copy message';
     copy.setAttribute('aria-label', copy.title);
     copy.innerHTML = icon('copy');
+    const copyStatus = text('span', '', 'chat-sr');
+    copyStatus.setAttribute('role', 'status');
+    let copyTimer;
     copy.addEventListener('click', async () => {
+      let label, symbol;
       try {
         await navigator.clipboard.writeText(message.content);
-        status.textContent = 'Message copied.';
+        label = 'Copied';
+        symbol = 'copied';
       } catch {
-        status.textContent = 'Select the message text to copy it.';
+        label = 'Couldn’t copy. Select the message text to copy it.';
+        symbol = 'copyError';
       }
+      clearTimeout(copyTimer);
+      copyStatus.textContent = copy.title = label;
+      copy.setAttribute('aria-label', label);
+      copy.innerHTML = icon(symbol);
+      copyTimer = setTimeout(() => {
+        copy.title = 'Copy message';
+        copy.setAttribute('aria-label', copy.title);
+        copy.innerHTML = icon('copy');
+        copyStatus.textContent = '';
+      }, 1800);
     });
-    actions.append(copy);
+    actions.append(copy, copyStatus);
     if (VoiceContext) {
       const play = text('button', '', 'chat-message-button chat-speak');
       const voiceLabel = text('span', '', 'chat-voice-label');
@@ -657,7 +841,9 @@
     store(row);
     const id = row.id;
     failed.delete(id);
-    pending.add(id);
+    const stream = { id: crypto.randomUUID(), controller: new AbortController(), activity: new Map(),
+      target: '', shown: '', open: true, frame: 0 };
+    pending.set(id, stream);
     input.value = '';
     select(id, { focus: true });
     log.scrollTop = log.scrollHeight;
@@ -670,28 +856,36 @@
           ...(plan?.slots || []).map(slot => slotLabel(slot) + (slot.saved ? ' (added to Calendar)' : ' (suggested)'))].join('\n');
         return { role, content: (history ? content + '\n' + history : content).slice(0, 3000) };
       });
-      const data = await request('/api/chat/message', { messages, ...selection });
+      const data = await requestReply({ messages, ...selection }, stream);
       if (signedOut) return;
       let plan;
       if (data.plan) {
-        if (current === id) status.textContent = 'Checking your schedule…';
+        const activity = Array.from(stream.activity).find(([, entry]) => entry.status === 'running');
+        const key = activity?.[0].slice('tool:'.length) || 'calendar';
+        const label = 'Find calendar times';
+        streamUpdate(stream, { type: 'tool', id: key, label, status: 'running' });
         const { planTask } = await import('/app-assets/chat-planner.js?v=2');
         const result = await planTask(data.plan, tz);
         if (signedOut) return;
+        streamUpdate(stream, { type: 'tool', id: key, label, status: 'done' });
         data.text = result.text;
         plan = { query: data.plan, draft: result.draft, href: result.href, provisional: result.provisional,
           slots: result.slots.map(slot => ({ ...slot, id: crypto.randomUUID() })) };
       }
+      await finishPreview(stream, data.text);
+      if (signedOut) return;
       const fresh = thread(id) || row;
-      fresh.messages.push({ id: crypto.randomUUID(), role: 'assistant', content: data.text, actions: data.actions, plan, route: data.route });
+      fresh.messages.push({ id: stream.id, role: 'assistant', content: data.text, actions: data.actions, plan, route: data.route,
+        activity: Array.from(stream.activity.values()) });
       store(fresh);
     } catch (error) {
       if (signedOut) return;
       failed.set(id, { message, messageId: row.messages.at(-1).id, error: error.message });
       if (current === id && !input.value) input.value = message;
     } finally {
+      cancelAnimationFrame(stream.frame);
       pending.delete(id);
-      render();
+      if (!signedOut) render();
     }
   });
   window.addEventListener('storage', event => {
@@ -708,6 +902,7 @@
     stopSpeech();
     speechCache = null;
     signedOut = true;
+    pending.forEach(stream => stream.controller.abort());
     local.clear();
     drafts.clear();
     failed.clear();
@@ -720,7 +915,10 @@
     input.disabled = true;
     sendButton.disabled = true;
   });
-  window.addEventListener('pagehide', stopSpeech);
+  window.addEventListener('pagehide', () => {
+    stopSpeech();
+    pending.forEach(stream => stream.controller.abort());
+  });
   if (mini) window.addEventListener('stellar:mini-chat-close', stopSpeech);
   window.addEventListener('stellar:visibility', () => { if (window.stellarPageActive?.() === false) stopSpeech(); });
   sampleGreeting();

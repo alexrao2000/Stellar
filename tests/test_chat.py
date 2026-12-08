@@ -236,6 +236,64 @@ def test_chat_hands_the_browser_a_typed_calendar_plan(monkeypatch):
         }}
 
 
+@pytest.mark.parametrize('summaries_available', [True, False])
+def test_chat_streams_only_public_summaries_text_and_tool_status(monkeypatch, summaries_available):
+    monkeypatch.setenv('AUTH_ENABLED', 'false')
+    monkeypatch.delenv('VERCEL', raising=False)
+    monkeypatch.setenv('OPENAI_API_KEY', 'fixture')
+    monkeypatch.setattr(chat, '_read', lambda *_: {'private': 'tool-result-only'})
+    calls = []
+    reasoning = {'type': 'reasoning', 'id': 'rs_demo', 'encrypted_content': 'opaque-provider-data',
+                 'summary': [{'type': 'summary_text', 'text': 'I will check for free time.'}] if summaries_available else []}
+    tool = {'type': 'function_call', 'name': 'read_account', 'call_id': 'call_demo',
+            'arguments': '{"area":"calendar"}'}
+
+    def provider(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        assert body['stream'] and not body['store']
+        if not summaries_available and 'summary' in body['reasoning']:
+            return httpx.Response(400, json={'error': {'param': 'reasoning.summary', 'message': 'Unsupported'}})
+        if any(item.get('type') == 'function_call_output' for item in body['input']):
+            assert reasoning in body['input']
+            assert 'tool-result-only' in body['input'][-1]['output']
+            events = [
+                {'type': 'response.output_text.delta', 'delta': 'Try '},
+                {'type': 'response.output_text.delta', 'delta': '10 AM.'},
+                {'type': 'response.completed', 'response': {
+                    'output': [{'type': 'message', 'content': [{'text': 'Try 10 AM.'}]}],
+                }},
+            ]
+        else:
+            events = [{'type': 'response.reasoning_text.delta', 'delta': 'private-chain-of-thought'}]
+            if summaries_available:
+                events.append({'type': 'response.reasoning_summary_text.delta', 'delta': 'I will check',
+                               'item_id': 'rs_demo', 'summary_index': 0})
+            events.append({'type': 'response.completed', 'response': {'output': [reasoning, tool]}})
+        return httpx.Response(200, headers={'Content-Type': 'text/event-stream'},
+                              text=''.join('data: ' + json.dumps(event) + '\n\n' for event in events))
+
+    monkeypatch.setattr(chat, 'httpx', SimpleNamespace(
+        Client=lambda **kwargs: httpx.Client(transport=httpx.MockTransport(provider), **kwargs),
+        Timeout=httpx.Timeout, HTTPStatusError=httpx.HTTPStatusError, HTTPError=httpx.HTTPError,
+    ))
+    with TestClient(server.app) as client:
+        response = client.post('/api/chat/message', headers={'Accept': 'text/event-stream'},
+                               json={'messages': [{'role': 'user', 'content': 'Find time to read.'}]})
+    assert response.status_code == 200
+    assert response.headers['content-type'].startswith('text/event-stream')
+    assert 'content-encoding' not in response.headers
+    updates = [json.loads(line[5:]) for line in response.text.splitlines() if line.startswith('data:')]
+    assert updates[0] == {'type': 'start'}
+    assert [event['status'] for event in updates if event['type'] == 'tool'] == ['running', 'done']
+    assert any(event.get('label') == 'Check calendar availability' for event in updates)
+    assert [event['delta'] for event in updates if event['type'] == 'text'] == ['Try ', '10 AM.']
+    assert updates[-1]['reply']['text'] == 'Try 10 AM.'
+    assert ('I will check for free time.' in response.text) is summaries_available
+    assert all(value not in response.text for value in ('private-chain-of-thought', 'opaque-provider-data', 'tool-result-only'))
+    assert len(calls) == (2 if summaries_available else 3)
+
+
 def test_chat_exports_only_trace_metadata(monkeypatch):
     monkeypatch.setenv('LANGFUSE_PUBLIC_KEY', 'public-fixture')
     monkeypatch.setenv('LANGFUSE_SECRET_KEY', 'secret-fixture')

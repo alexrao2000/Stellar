@@ -178,6 +178,10 @@ TOOLS = [
            'required': ['actions'], 'additionalProperties': False}),
 ]
 TOOL_NAMES = {tool['name'] for tool in TOOLS}
+CHAT_STREAM = 'text/event-stream'
+TOOL_LABELS = {'plan_task': 'Find calendar times', 'propose_changes': 'Prepare changes for review'}
+READ_LABELS = {'tasks': 'Read tasks', 'calendar': 'Check calendar availability',
+               'metrics': 'Read metrics', 'constellations': 'Read Constellations'}
 
 
 def _response_text(output, *, refusals=True):
@@ -300,26 +304,114 @@ def chat(body: Conversation, request: Request, response: Response, background: B
         effort = 'medium' if len(latest) > 700 or DELIBERATE.search(latest) else 'low'
     trace = ChatTrace(model, effort)
     background.add_task(trace.export)
+    streaming = CHAT_STREAM in request.headers.get('accept', '')
+    updates = _chat_events(body, request, token, trace, model, effort, streaming)
+    if streaming:
+        return StreamingResponse(_stream_lines(updates, trace), media_type=CHAT_STREAM,
+                                 headers={'Cache-Control': 'private, no-store, no-transform', 'Vary': 'Accept'},
+                                 background=background)
     try:
-        with trace.observe('chat.route', 'span', {'langfuse.observation.metadata.mode': 'auto' if automatic else 'manual'}) as route:
-            try:
-                result = _reply(body, request, token, trace, model, effort)
-            except ChatOutputLimit:
-                if not automatic:
-                    raise
-                route['langfuse.observation.metadata.fallback'] = 'output_limit'
-                model, effort = MINI, 'low'
-                result = _reply(body, request, token, trace, model, effort)
-        if automatic:
-            result['route'] = {'model': model, 'effort': effort}
-        return result
+        for update in updates:
+            if update['type'] == 'done':
+                return update['reply']
     except HTTPException as error:
         trace.failed = True
         return JSONResponse({'detail': error.detail}, status_code=error.status_code,
                             headers={**(error.headers or {}), 'Cache-Control': 'no-store'}, background=background)
 
 
-def _reply(body, request, token, trace, model, effort):
+def _stream_lines(updates, trace):
+    try:
+        for update in updates:
+            yield 'data: ' + json.dumps(update) + '\n\n'
+    except HTTPException as error:
+        trace.failed = True
+        yield 'data: ' + json.dumps({'type': 'error', 'message': error.detail}) + '\n\n'
+    finally:
+        updates.close()
+
+
+def _chat_events(body, request, token, trace, model, effort, streaming):
+    automatic = body.model == 'auto'
+    if streaming:
+        yield {'type': 'start'}
+    with trace.observe('chat.route', 'span', {'langfuse.observation.metadata.mode': 'auto' if automatic else 'manual'}) as route:
+        try:
+            result = yield from _reply(body, request, token, trace, model, effort, streaming)
+        except ChatOutputLimit:
+            if not automatic:
+                raise
+            route['langfuse.observation.metadata.fallback'] = 'output_limit'
+            model, effort = MINI, 'low'
+            if streaming:
+                yield {'type': 'reset'}
+            result = yield from _reply(body, request, token, trace, model, effort, streaming)
+    if automatic:
+        result['route'] = {'model': model, 'effort': effort}
+    yield {'type': 'done', 'reply': result}
+
+
+def _sse_events(lines):
+    data = []
+    for line in lines:
+        if not line and data:
+            yield json.loads('\n'.join(data))
+            data.clear()
+        elif line.startswith('data:'):
+            value = line[5:].lstrip(' ')
+            if value == '[DONE]':
+                break
+            data.append(value)
+
+
+def _summary_rejected(response):
+    if response.status_code not in (400, 403):
+        return False
+    response.read()
+    try:
+        error = response.json().get('error', {})
+        return ('summary' in (error.get('param') or '').lower()
+                or 'reasoning summar' in (error.get('message') or '').lower())
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+
+def _provider_reply(client, headers, payload, streaming):
+    if not streaming:
+        response = client.post(URL, headers=headers, json=payload)
+        response.raise_for_status()
+        return response.json()
+    while True:
+        with client.stream('POST', URL, headers=headers, json=payload) as response:
+            if 'summary' in payload['reasoning'] and _summary_rejected(response):
+                payload['reasoning'].pop('summary')
+                continue
+            response.raise_for_status()
+            for event in _sse_events(response.iter_lines()):
+                kind = event['type']
+                if kind in ('response.output_text.delta', 'response.refusal.delta'):
+                    yield {'type': 'text', 'delta': event['delta']}
+                elif kind in ('response.reasoning_summary_text.delta', 'response.reasoning_summary_text.done'):
+                    key = f"{event['item_id']}:{event['summary_index']}"
+                    if kind.endswith('.done'):
+                        yield {'type': 'summary', 'id': key, 'text': event['text'][:2000]}
+                    else:
+                        yield {'type': 'summary', 'id': key, 'delta': event['delta']}
+                elif kind in ('response.completed', 'response.incomplete'):
+                    reply = event['response']
+                    for item in reply.get('output', []):
+                        if item.get('type') != 'reasoning':
+                            continue
+                        for index, part in enumerate(item.get('summary') or []):
+                            if part.get('type') == 'summary_text':
+                                yield {'type': 'summary', 'id': f"{item['id']}:{index}", 'text': part['text'][:2000]}
+                    return reply
+                elif kind in ('response.failed', 'error'):
+                    raise ValueError('Provider stream failed')
+            raise ValueError('Provider stream closed before completion')
+
+
+def _reply(body, request, token, trace, model, effort, streaming):
     from . import server
 
     items = [message.model_dump() for message in body.messages]
@@ -329,6 +421,10 @@ def _reply(body, request, token, trace, model, effort):
                'instructions': INTRO + f' Today is {server._today()}, timezone {server._app_tz()}.',
                'input': items, 'max_output_tokens': token_limit, 'store': False,
                'include': ['reasoning.encrypted_content'], 'parallel_tool_calls': False, 'tools': TOOLS}
+    if streaming:
+        payload['stream'] = True
+        payload['reasoning']['summary'] = 'auto'
+    headers = {'Authorization': 'Bearer ' + token}
     with httpx.Client(timeout=httpx.Timeout(timeout, connect=5)) as client:
         for step in range(TOOL_ROUNDS + 1):
             if step == TOOL_ROUNDS:
@@ -336,9 +432,7 @@ def _reply(body, request, token, trace, model, effort):
             try:
                 with trace.observe('openai.responses', 'generation', {'gen_ai.request.model': model,
                                    'langfuse.observation.metadata.effort': effort}) as metrics:
-                    result = client.post(URL, headers={'Authorization': 'Bearer ' + token}, json=payload)
-                    result.raise_for_status()
-                    reply = result.json()
+                    reply = yield from _provider_reply(client, headers, payload, streaming)
                     output = reply['output']
                     _token_counts(reply, metrics)
             except httpx.HTTPStatusError as error:
@@ -357,11 +451,22 @@ def _reply(body, request, token, trace, model, effort):
                 return {'text': (answer or ('Review these proposed changes.' if proposals else 'I could not answer that. Try rephrasing.'))[:3000],
                         'actions': proposals}
             items.extend(output)
+            if streaming:
+                yield {'type': 'reset'}
             for call in calls:
                 name = call.get('name')
+                call_id = call['call_id']
+                try:
+                    args = json.loads(call['arguments'])
+                except (ValueError, KeyError, TypeError):
+                    args = None
+                label = TOOL_LABELS.get(name, 'Read Stellar' if name == 'read_account' else 'Check request')
+                if name == 'read_account' and isinstance(args, dict):
+                    label = READ_LABELS.get(str(args.get('area')), label)
+                if streaming:
+                    yield {'type': 'tool', 'id': call_id, 'label': label, 'status': 'running'}
                 with trace.observe(name if name in TOOL_NAMES else 'unknown_tool', 'tool') as metrics:
                     try:
-                        args = json.loads(call['arguments'])
                         if name == 'plan_task':
                             plan = TaskPlan.model_validate(args)
                             metrics['langfuse.observation.metadata.outcome'] = 'planner_handoff'
@@ -378,4 +483,6 @@ def _reply(body, request, token, trace, model, effort):
                         data = {'error': 'This information or proposal could not be prepared. Ask for more details or try again.'}
                     metrics['langfuse.observation.metadata.outcome'] = 'error' if 'error' in data else 'ok'
                 items.append({'type': 'function_call_output', 'call_id': call['call_id'], 'output': json.dumps(data)})
+                if streaming:
+                    yield {'type': 'tool', 'id': call_id, 'label': label, 'status': 'failed' if 'error' in data else 'done'}
     raise HTTPException(503, 'Chat is temporarily unavailable.')

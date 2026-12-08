@@ -31,6 +31,25 @@ async function check(engine, mobile) {
       localStorage.setItem('stellar:weather:place', JSON.stringify({ name: 'Demo City', latitude: 10, longitude: 20 }));
       localStorage.setItem('stellar:weather:forecast', JSON.stringify({ key: '10,20', at, data }));
       window.messageActions = { copied: '', plays: 0, stops: 0 };
+      const fetch = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await fetch(...args);
+        if (!response.headers.has('x-fixture-stream')) return response;
+        const payload = await response.text();
+        const [partial, done] = payload.split('\n#fixture-break\n');
+        const bytes = new TextEncoder().encode(partial);
+        const body = new ReadableStream({
+          async start(controller) {
+            const split = bytes.indexOf(0xe2) + 1;
+            controller.enqueue(bytes.slice(0, split));
+            controller.enqueue(bytes.slice(split));
+            await new Promise(resolve => { window.finishFixtureReply = resolve; });
+            controller.enqueue(new TextEncoder().encode(done));
+            controller.close();
+          },
+        });
+        return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
+      };
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { messageActions.copied = value; } } });
       window.AudioContext = class {
         async resume() {}
@@ -61,7 +80,22 @@ async function check(engine, mobile) {
       }
       if (url.pathname === '/api/chat/message') {
         sends.push(route.request().postDataJSON());
-        if (sends.length === 1) await firstReply;
+        if (sends.length === 1) {
+          assert.equal(route.request().headers().accept, 'text/event-stream');
+          await firstReply;
+          const encode = events => events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join('');
+          const partial = encode([
+            { type: 'summary', id: 's1', delta: 'I’m checking the afternoon.' },
+            { type: 'tool', id: 't1', label: 'Check calendar availability', status: 'running' },
+            { type: 'text', delta: 'There’s room for a walk' },
+          ]);
+          const done = encode([
+            { type: 'tool', id: 't1', label: 'Check calendar availability', status: 'done' },
+            { type: 'text', delta: formattedReply.slice('There’s room for a walk'.length) },
+            { type: 'done', reply: { text: formattedReply, actions: [], route: { model: 'gpt-6-luna', effort: 'low' } } },
+          ]);
+          return route.fulfill({ headers: { 'x-fixture-stream': '1' }, body: partial + '\n#fixture-break\n' + done });
+        }
         if (failNext) {
           failNext = false;
           return route.fulfill({ status: 503, json: { detail: 'Try again in a moment.' } });
@@ -150,22 +184,38 @@ async function check(engine, mobile) {
     await state('conversation');
     assert.equal(await greeting.isVisible(), false);
     await page.locator('.chat-user').getByText(headline, { exact: true }).waitFor();
-    await page.getByRole('status').filter({ hasText: 'Stellar is thinking' }).waitFor();
+    await page.getByText('Stellar is thinking…', { exact: true }).waitFor();
+    if (!mobile) await page.emulateMedia({ reducedMotion: 'no-preference' });
     release();
+    const live = page.locator('.chat-live-reply');
+    await live.getByText('There’s room for a walk', { exact: true }).waitFor();
+    await live.getByText('I’m checking the afternoon.', { exact: true }).waitFor();
+    await live.getByText('Running', { exact: true }).waitFor();
+    assert.equal(await live.locator('details').getAttribute('open'), '');
+    assert.equal(await page.getByText(reply, { exact: true }).count(), 0);
+    await snap('streaming');
+    await page.evaluate(() => window.finishFixtureReply());
     await page.getByText(reply).waitFor();
-    const assistant = page.locator('.chat-assistant').first();
+    const assistant = page.locator('.chat-assistant:not(.chat-live-reply)').first();
+    assert.equal(await assistant.locator('details').getAttribute('open'), null);
+    await assistant.getByText('Activity', { exact: true }).click();
+    await assistant.getByText('Done', { exact: true }).waitFor();
+    await assistant.getByText('I’m checking the afternoon.', { exact: true }).waitFor();
+    await assistant.getByText('Activity', { exact: true }).click();
+    if (!mobile) await page.emulateMedia({ reducedMotion: 'reduce' });
     assert.match(await assistant.locator('.chat-speaker').textContent(), /GPT-6 Luna · Low/);
     await assistant.getByRole('heading', { name: 'Plan' }).waitFor();
-    assert.equal(await assistant.locator('li strong').textContent(), 'Walk first');
+    assert.equal(await assistant.locator('.chat-bubble > .chat-message-text li strong').textContent(), 'Walk first');
     assert.equal(await assistant.getByRole('link', { name: 'Library' }).getAttribute('href'), '/calendar');
     assert.equal(await assistant.locator('em, img').count(), 0);
-    assert.match(await assistant.locator('.chat-message-text').textContent(), /<em>example tag<\/em>/);
+    assert.match(await assistant.locator('.chat-bubble > .chat-message-text').textContent(), /<em>example tag<\/em>/);
     const selectability = node => getComputedStyle(node).userSelect || getComputedStyle(node).webkitUserSelect;
-    assert.equal(await assistant.locator('.chat-message-text strong').evaluate(selectability), 'text');
+    assert.equal(await assistant.locator('.chat-bubble > .chat-message-text strong').evaluate(selectability), 'text');
     assert.equal(await assistant.getByRole('heading', { name: 'Plan' }).evaluate(selectability), 'text');
     assert.equal(await assistant.locator('.chat-speaker').evaluate(selectability), 'none');
     await assistant.getByRole('button', { name: 'Copy message' }).click();
-    await page.getByRole('status').filter({ hasText: 'Message copied.' }).waitFor();
+    await assistant.getByRole('button', { name: 'Copied', exact: true }).waitFor();
+    assert.equal(await page.locator('#chat-status').textContent(), '');
     assert.equal(await page.evaluate(() => messageActions.copied), formattedReply);
     await assistant.getByRole('button', { name: 'Read aloud' }).click();
     await assistant.getByText('AI voice', { exact: true }).waitFor();

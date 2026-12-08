@@ -211,6 +211,23 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
   width: 16px; height: 16px; fill: none; stroke: currentColor;
   stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
 }
+.chat-message-button[aria-label="Copied"] { color: #b7e2cb; }
+.chat-live-reply .chat-bubble, .chat-assistant .chat-bubble:has(.chat-activity) { inline-size: 100%; }
+.chat-live-reply .chat-speaker { margin-block-end: 8px; }
+.chat-activity { margin-block: 0 8px; color: var(--chat-muted); font-size: .82rem; }
+.chat-activity summary { padding-block: 6px; inline-size: fit-content; cursor: pointer; font-weight: 550; }
+.chat-activity summary:hover { color: var(--chat-text); }
+.chat-activity:focus-within summary { outline-offset: 3px; }
+.chat-activity-list {
+  display: grid; gap: 8px; list-style: none; margin: 2px 0 8px 4px; padding: 4px 0 4px 12px;
+  border-inline-start: 1px solid var(--chat-line); overflow: hidden;
+}
+.chat-activity-list:empty { display: none; }
+.chat-activity-entry { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.chat-activity-entry .chat-message-text { flex-basis: 100%; }
+.chat-activity-state { margin-inline-start: auto; color: var(--chat-muted); }
+.chat-activity-entry[data-state="running"], .chat-activity-entry[data-state="running"] .chat-activity-state { color: var(--chat-text); }
+.chat-live-reply .chat-message-text:empty { display: none; }
 .chat-message-text { min-inline-size: 0; overflow-wrap: anywhere; line-height: 1.55; }
 .chat-message-text[data-plain] { white-space: pre-wrap; }
 .chat-message-text > * { margin-block: 0 .65em; }
