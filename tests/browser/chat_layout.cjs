@@ -194,9 +194,17 @@ async function check(engine, mobile) {
     assert.equal(await live.locator('details').getAttribute('open'), '');
     assert.equal(await page.getByText(reply, { exact: true }).count(), 0);
     await snap('streaming');
-    await page.evaluate(() => window.finishFixtureReply());
+    // Finishing keeps the streamed node and the earlier messages in place rather than rebuilding the log.
+    await page.evaluate(() => {
+      window.liveReplyNode = document.querySelector('.chat-live-reply');
+      window.userMessageNode = document.querySelector('.chat-user');
+      window.finishFixtureReply();
+    });
     await page.getByText(reply).waitFor();
     const assistant = page.locator('.chat-assistant:not(.chat-live-reply)').first();
+    assert.deepEqual(await page.evaluate(() => [window.liveReplyNode.isConnected,
+      window.liveReplyNode === document.querySelector('.chat-assistant'),
+      window.userMessageNode === document.querySelector('.chat-user')]), [true, true, true]);
     assert.equal(await assistant.locator('details').getAttribute('open'), null);
     await assistant.getByText('Activity', { exact: true }).click();
     await assistant.getByText('Done', { exact: true }).waitFor();

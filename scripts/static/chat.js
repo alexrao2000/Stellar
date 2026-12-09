@@ -77,6 +77,8 @@
   const lastSelected = read(activeKey);
   let current = lastSelected === null ? savedThreads()[0]?.id || null : lastSelected || null;
   let renderedThread;
+  // Message nodes by thread and message id, so a render keeps what has not changed in place.
+  let blocks = new Map();
   let signedOut = false;
   main.toggleAttribute('data-chat-mini', mini);
 
@@ -257,26 +259,76 @@
     log.hidden = !conversation;
     historyMenu.hidden = $('.chat-history').hidden = !rows.length;
     renderHistory(rows);
-    log.replaceChildren();
-    for (const message of row?.messages || []) {
-      const block = text('article', '', 'chat-message chat-' + message.role);
-      const bubble = text('div', '', 'chat-bubble');
-      const content = text('div', '', 'chat-message-text');
-      paintMessage(content, message.content);
-      bubble.append(messageHeader(message, content));
-      if (message.activity?.length) bubble.append(activityPanel(message.id, message.activity));
-      bubble.append(content);
-      for (const action of message.actions || []) bubble.append(actionCard(row.id, message.id, action));
-      if (message.plan) bubble.append(planCard(row.id, message.id, message.plan));
-      block.append(bubble);
-      log.append(block);
-    }
+    const kept = new Map();
+    const nodes = (row?.messages || []).map(message => {
+      const key = row.id + ':' + message.id;
+      const signature = JSON.stringify(message);
+      let entry = blocks.get(key);
+      if (entry?.signature === signature) {
+        if (message.plan) entry.block.querySelector('.chat-plan').replaceWith(planCard(row.id, message.id, message.plan));
+      } else {
+        entry = { signature, block: messageBlock(row.id, message) };
+      }
+      kept.set(key, entry);
+      return entry.block;
+    });
+    blocks = kept;
     const stream = pending.get(current);
-    if (stream) log.append(mountReply(stream));
+    if (stream?.view) {
+      paintActivity(stream.view.panel, stream.activity.values());
+      paintReply(stream);
+      nodes.push(stream.view.block);
+    } else if (stream) {
+      nodes.push(mountReply(stream));
+    }
+    nodes.forEach((node, index) => {
+      if (log.children[index] !== node) log.insertBefore(node, log.children[index] || null);
+    });
+    while (log.children.length > nodes.length) log.lastElementChild.remove();
     refreshSpeechButtons();
     status.textContent = failed.get(current)?.error || '';
     updateComposer();
     if (conversation) log.scrollTop = follow ? log.scrollHeight : offset;
+  }
+
+  function messageBlock(threadId, message) {
+    const block = text('article', '', 'chat-message chat-' + message.role);
+    const bubble = text('div', '', 'chat-bubble');
+    const content = text('div', '', 'chat-message-text');
+    paintMessage(content, message.content);
+    bubble.append(messageHeader(message, content));
+    if (message.activity?.length) bubble.append(activityPanel(message.id, message.activity));
+    bubble.append(content);
+    for (const action of message.actions || []) bubble.append(actionCard(threadId, message.id, action));
+    if (message.plan) bubble.append(planCard(threadId, message.id, message.plan));
+    block.append(bubble);
+    return block;
+  }
+
+  // Turn the streamed reply into the saved message where it stands, so finishing does not swap it out.
+  function settleReply(threadId, stream, message) {
+    const view = stream.view;
+    if (!view?.block.isConnected) return;
+    const { block, panel, content } = view;
+    stream.settled = true;
+    view.panel.querySelector('ul').getAnimations().forEach(animation => animation.cancel());
+    if (stream.activity.size) {
+      panel.hidden = false;
+      panel.open = openActivity.has(message.id);
+      panel.querySelector('summary').textContent = 'Activity';
+      paintActivity(panel, message.activity);
+    } else {
+      panel.remove();
+    }
+    paintMessage(content, message.content);
+    block.querySelector('.chat-speaker').replaceWith(messageHeader(message, content));
+    const bubble = block.querySelector('.chat-bubble');
+    for (const action of message.actions || []) bubble.append(actionCard(threadId, message.id, action));
+    if (message.plan) bubble.append(planCard(threadId, message.id, message.plan));
+    block.classList.remove('chat-live-reply');
+    block.removeAttribute('aria-busy');
+    block.removeAttribute('aria-live');
+    blocks.set(threadId + ':' + message.id, { signature: JSON.stringify(message), block });
   }
 
   function paintMessage(node, value) {
@@ -295,7 +347,7 @@
     panel.append(summary, list);
     panel.addEventListener('toggle', () => {
       if (!panel.isConnected) return;
-      if (stream) stream.open = panel.open;
+      if (stream && !stream.settled) stream.open = panel.open;
       else if (panel.open) openActivity.add(id);
       else openActivity.delete(id);
     });
@@ -885,9 +937,12 @@
       await finishPreview(stream, data.text);
       if (signedOut) return;
       const fresh = thread(id) || row;
-      fresh.messages.push({ id: stream.id, role: 'assistant', content: data.text, actions: data.actions, plan, route: data.route,
-        activity: Array.from(stream.activity.values()) });
+      const reply = { id: stream.id, role: 'assistant', content: data.text, actions: data.actions, plan, route: data.route,
+        activity: Array.from(stream.activity.values()) };
+      fresh.messages.push(reply);
       store(fresh);
+      cancelAnimationFrame(stream.frame);
+      if (current === id) settleReply(id, stream, reply);
     } catch (error) {
       if (signedOut) return;
       failed.set(id, { message, messageId: row.messages.at(-1).id, error: error.message });
