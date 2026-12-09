@@ -319,3 +319,42 @@ def test_chat_exports_only_trace_metadata(monkeypatch):
     assert {'key': 'gen_ai.usage.input_tokens', 'value': {'intValue': '50'}} in spans[1]['attributes']
     assert all('input' not in attr['key'] or attr['key'].startswith('gen_ai.usage.')
                for span in spans for attr in span['attributes'])
+
+
+def test_chat_reads_metrics_from_any_date_range(monkeypatch):
+    # The chat once saw only the 14 days ending on `day`, so older records were out of reach.
+    monkeypatch.setattr(server, '_today', lambda: '2026-12-09')
+    monkeypatch.setattr(server, 'api_weights', lambda: [
+        {'d': '2025-12-31', 'w': 180.0}, {'d': '2026-10-02', 'w': 178.4},
+        {'d': '2026-10-30', 'w': 177.9}, {'d': '2026-12-08', 'w': 176.0},
+    ])
+    monkeypatch.setattr(server, 'api_wake', lambda: [{'d': '2026-10-15', 'time': '6:40 AM', 'w': 6.67}])
+    tool = next(tool for tool in chat.TOOLS if tool['name'] == 'read_account')
+    assert {'start', 'end'} <= set(tool['parameters']['properties'])
+
+    result = chat._read(object(), {'area': 'metrics', 'start': '2026-10-01', 'end': '2026-10-31'})
+    assert result['weight_lbs'] == [{'d': '2026-10-02', 'w': 178.4}, {'d': '2026-10-30', 'w': 177.9}]
+    assert result['wake_times'] == [{'d': '2026-10-15', 'time': '6:40 AM', 'w': 6.67}]
+    assert (result['start'], result['end']) == ('2026-10-01', '2026-10-31')
+
+    recent = chat._read(object(), {'area': 'metrics'})
+    assert recent['weight_lbs'] == [{'d': '2026-12-08', 'w': 176.0}]
+
+
+def test_chat_reads_task_records_over_a_date_range(monkeypatch):
+    def task_range(start, end, response):
+        assert (start, end) == ('2026-09-01', '2026-10-31')
+        return {'days': {
+            '2026-09-03': [{'title': 'Run', 'day': '2026-09-03', 'report_state': 'done', 'notes': 'Easy 5k'},
+                           {'title': 'Weigh yourself', 'day': '2026-09-03', 'report_state': 'done', 'weight_lbs': 179.2}],
+            '2026-10-20': [{'title': 'Run', 'day': '2026-10-20', 'report_state': 'missed', 'notes': ''}],
+        }}
+
+    monkeypatch.setattr(server, 'api_range', task_range)
+    result = chat._read(object(), {'area': 'tasks', 'start': '2026-09-01', 'end': '2026-10-31', 'title': 'run'})
+    assert result['tasks'] == [
+        {'day': '2026-09-03', 'title': 'Run', 'status': 'done', 'notes': 'Easy 5k'},
+        {'day': '2026-10-20', 'title': 'Run', 'status': 'missed'},
+    ]
+    assert result['truncated'] is False
+    assert 'error' in chat._read(object(), {'area': 'tasks', 'start': '2026-01-01', 'end': '2026-12-31'})
