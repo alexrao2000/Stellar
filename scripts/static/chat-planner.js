@@ -1,4 +1,5 @@
-/* Chat uses the same slot calculations as Calendar and reads only through Stellar. */
+/* Chat uses the same slot calculations as Calendar and reads only through Stellar.
+   A plan can name its own place; otherwise it uses the weather city saved in Calendar. */
 import { shiftDay, taskSuggestions, durationLabel, taskDurationSeconds } from './calendar-model.js?v=5';
 import { dayKeyFor, readForecast } from './weather-model.js?v=4';
 import { requestWeatherForecast } from './weather-background.js?v=2';
@@ -57,7 +58,13 @@ export async function planTask(query, timeZone, checking = []) {
   const days = Array.from({ length: query.days }, (_, i) => shiftDay(start, i)).filter(day => day >= today);
   const span = { start: days[0], end };
   const eventSpan = { start: shiftDay(span.start, -1), end: shiftDay(end, 1) };
-  const city = weatherCity();
+  let city = weatherCity();
+  if (query.location) {
+    const { results = [] } = await read('/api/weather/cities', { name: query.location });
+    const match = results.find(place => Number.isFinite(place.latitude) && Number.isFinite(place.longitude));
+    if (!match) return empty('I couldn’t find ' + query.location + '. Try a nearby city or postal code.');
+    city = { name: [match.name, match.admin1].filter(Boolean).join(', '), latitude: match.latitude, longitude: match.longitude };
+  }
   const [planning, records, local, external] = await Promise.all([
     read('/api/calendar/task-planning'), read('/api/range', span), read('/api/calendar/events', eventSpan),
     read('/api/calendar/external-events', eventSpan).catch(() => ({ events: [], complete: false })),

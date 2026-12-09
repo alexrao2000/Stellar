@@ -405,6 +405,16 @@
     if (height || completingText) await new Promise(resolve => setTimeout(resolve, 160));
   }
 
+  function savedPlace() {
+    try {
+      const { name, latitude, longitude } = JSON.parse(localStorage.getItem('stellar:weather:place')) || {};
+      if (typeof name === 'string' && name.trim() && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180) {
+        return { place: { name: name.slice(0, 120), latitude, longitude } };
+      }
+    } catch {}
+    return {};
+  }
+
   async function requestReply(body, stream) {
     const response = await fetch('/api/chat/message', {
       method: 'POST', cache: 'no-store', signal: stream.controller.signal,
@@ -650,7 +660,7 @@
   }
 
   async function bookPlanSlots(threadId, messageId, plan, slots) {
-    const { planTask } = await import('/app-assets/chat-planner.js?v=2');
+    const { planTask } = await import('/app-assets/chat-planner.js?v=3');
     const checked = await planTask(plan.query, tz, slots);
     let added = 0, errorMessage = '';
     for (const slot of slots) {
@@ -856,7 +866,7 @@
           ...(plan?.slots || []).map(slot => slotLabel(slot) + (slot.saved ? ' (added to Calendar)' : ' (suggested)'))].join('\n');
         return { role, content: (history ? content + '\n' + history : content).slice(0, 3000) };
       });
-      const data = await requestReply({ messages, ...selection }, stream);
+      const data = await requestReply({ messages, ...selection, ...savedPlace() }, stream);
       if (signedOut) return;
       let plan;
       if (data.plan) {
@@ -864,7 +874,7 @@
         const key = activity?.[0].slice('tool:'.length) || 'calendar';
         const label = 'Find calendar times';
         streamUpdate(stream, { type: 'tool', id: key, label, status: 'running' });
-        const { planTask } = await import('/app-assets/chat-planner.js?v=2');
+        const { planTask } = await import('/app-assets/chat-planner.js?v=3');
         const result = await planTask(data.plan, tz);
         if (signedOut) return;
         streamUpdate(stream, { type: 'tool', id: key, label, status: 'done' });

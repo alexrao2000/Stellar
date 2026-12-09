@@ -358,3 +358,60 @@ def test_chat_reads_task_records_over_a_date_range(monkeypatch):
     ]
     assert result['truncated'] is False
     assert 'error' in chat._read(object(), {'area': 'tasks', 'start': '2026-01-01', 'end': '2026-12-31'})
+
+
+def _forecast_fixture(latitude, longitude):
+    return {'timezone': 'Asia/Tokyo', 'utc_offset_seconds': 32400,
+            'current': {'temperature_2m': 9.5, 'apparent_temperature': 7.0, 'weather_code': 1, 'wind_speed_10m': 6},
+            'daily': {'time': [1765206000], 'temperature_2m_max': [12.0], 'temperature_2m_min': [4.0],
+                      'precipitation_probability_max': [10], 'weather_code': [1]},
+            'asked': (latitude, longitude)}
+
+
+def test_chat_reads_weather_for_any_named_place(monkeypatch):
+    from src import weather
+    asked = []
+    monkeypatch.setattr(weather, 'cities', lambda response, name: {'results': [
+        {'name': 'Tokyo', 'admin1': 'Tokyo', 'country': 'Japan', 'latitude': 35.69, 'longitude': 139.69}]})
+    monkeypatch.setattr(weather, 'forecast', lambda response, latitude, longitude: asked.append((latitude, longitude))
+                        or _forecast_fixture(latitude, longitude))
+    saved = chat.SavedPlace(name='Portland', latitude=45.5, longitude=-122.7)
+
+    result = chat._read(object(), {'area': 'weather', 'location': 'Tokyo'}, saved)
+    assert result['place'] == 'Tokyo, Tokyo, Japan'
+    assert result['days'] == [{'date': '2025-12-09', 'high_c': 12.0, 'low_c': 4.0, 'rain_chance_percent': 10, 'weather_code': 1}]
+    assert chat._read(object(), {'area': 'weather'}, saved)['place'] == 'Portland'
+    assert asked == [(35.69, 139.69), (45.5, -122.7)]
+    assert 'error' in chat._read(object(), {'area': 'weather'}, None)
+    monkeypatch.setattr(weather, 'cities', lambda response, name: {})
+    assert 'error' in chat._read(object(), {'area': 'weather', 'location': 'Nowhere'}, saved)
+
+
+def test_chat_plans_can_name_a_place_and_requests_carry_the_saved_city(monkeypatch):
+    monkeypatch.setenv('AUTH_ENABLED', 'false')
+    monkeypatch.delenv('VERCEL', raising=False)
+    monkeypatch.setenv('OPENAI_API_KEY', 'fixture')
+    seen = {}
+
+    def read(request, args, place):
+        seen['place'] = place
+        return {'ok': True}
+
+    monkeypatch.setattr(chat, '_read', read)
+    replies = iter([
+        {'output': [{'type': 'function_call', 'name': 'read_account', 'call_id': 'call_w',
+                     'arguments': json.dumps({'area': 'weather'})}]},
+        {'output': [{'type': 'function_call', 'name': 'plan_task', 'call_id': 'call_plan',
+                     'arguments': json.dumps({'task': 'Run', 'days': 3, 'outdoor': True, 'location': 'Seattle'})}]},
+    ])
+    monkeypatch.setattr(chat, 'httpx', SimpleNamespace(
+        Client=lambda **kwargs: httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=next(replies))), **kwargs),
+        Timeout=httpx.Timeout, HTTPStatusError=httpx.HTTPStatusError, HTTPError=httpx.HTTPError,
+    ))
+    with TestClient(server.app) as client:
+        response = client.post('/api/chat/message', json={
+            'model': 'gpt-5.4-mini', 'place': {'name': 'Portland', 'latitude': 45.5, 'longitude': -122.7},
+            'messages': [{'role': 'user', 'content': 'When can I run in Seattle?'}]})
+    assert response.status_code == 200, response.text
+    assert response.json()['plan']['location'] == 'Seattle'
+    assert seen['place'].name == 'Portland'
