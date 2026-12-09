@@ -213,8 +213,7 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
 }
 .chat-message-button[aria-label="Copied"] { color: #b7e2cb; }
 .chat-live-reply .chat-bubble, .chat-assistant .chat-bubble:has(.chat-activity) { inline-size: 100%; }
-/* The live label takes the saved header's height, so the reply does not grow when it settles. */
-.chat-live-reply .chat-speaker { display: flex; align-items: center; min-block-size: 36px; }
+.chat-placeholder-actions { visibility: hidden; }
 .chat-activity { margin-block: 0 8px; color: var(--chat-muted); font-size: .82rem; }
 .chat-activity summary { padding-block: 6px; inline-size: fit-content; cursor: pointer; font-weight: 550; }
 .chat-activity summary:hover { color: var(--chat-text); }
@@ -302,7 +301,6 @@ body[data-page=chat]:has(.stellar-chat[data-chat-mini]) > .space-backdrop { disp
 }
 @media (pointer: coarse) {
   .chat-message-button { inline-size: 44px; block-size: 44px; }
-  .chat-live-reply .chat-speaker { min-block-size: 44px; }
 }
 
 .chat-launcher {

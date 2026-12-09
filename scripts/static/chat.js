@@ -321,7 +321,7 @@
       panel.remove();
     }
     paintMessage(content, message.content);
-    block.querySelector('.chat-speaker').replaceWith(messageHeader(message, content));
+    block.querySelector('.chat-message-header').replaceWith(messageHeader(message, content));
     const bubble = block.querySelector('.chat-bubble');
     for (const action of message.actions || []) bubble.append(actionCard(threadId, message.id, action));
     if (message.plan) bubble.append(planCard(threadId, message.id, message.plan));
@@ -376,7 +376,17 @@
   function mountReply(stream) {
     const block = text('article', '', 'chat-message chat-assistant chat-live-reply');
     const bubble = text('div', '', 'chat-bubble');
-    const header = text('div', 'Stellar', 'chat-speaker');
+    // Same structure as the saved header, with hidden stand-ins for its buttons, so settling keeps the height.
+    const header = text('header', '', 'chat-message-header');
+    const actions = text('div', '', 'chat-message-actions chat-placeholder-actions');
+    actions.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < 2; i++) {
+      const button = text('button', '', 'chat-message-button');
+      button.type = 'button';
+      button.tabIndex = -1;
+      actions.append(button);
+    }
+    header.append(text('span', 'Stellar', 'chat-speaker'), actions);
     const panel = activityPanel(stream.id, stream.activity.values(), stream);
     const content = text('div', '', 'chat-message-text');
     block.setAttribute('aria-live', 'off');

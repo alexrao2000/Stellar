@@ -197,7 +197,7 @@ async function check(engine, mobile) {
     // Finishing keeps the streamed node and the earlier messages in place rather than rebuilding the log.
     await page.evaluate(() => {
       window.liveReplyNode = document.querySelector('.chat-live-reply');
-      window.liveHeaderHeight = window.liveReplyNode.querySelector('.chat-speaker').getBoundingClientRect().height;
+      window.liveHeaderHeight = window.liveReplyNode.querySelector('.chat-message-header').getBoundingClientRect().height;
       window.userMessageNode = document.querySelector('.chat-user');
       window.finishFixtureReply();
     });
