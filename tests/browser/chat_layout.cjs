@@ -197,14 +197,18 @@ async function check(engine, mobile) {
     // Finishing keeps the streamed node and the earlier messages in place rather than rebuilding the log.
     await page.evaluate(() => {
       window.liveReplyNode = document.querySelector('.chat-live-reply');
+      window.liveHeaderHeight = window.liveReplyNode.querySelector('.chat-speaker').getBoundingClientRect().height;
       window.userMessageNode = document.querySelector('.chat-user');
       window.finishFixtureReply();
     });
     await page.getByText(reply).waitFor();
     const assistant = page.locator('.chat-assistant:not(.chat-live-reply)').first();
+    await assistant.waitFor();
     assert.deepEqual(await page.evaluate(() => [window.liveReplyNode.isConnected,
       window.liveReplyNode === document.querySelector('.chat-assistant'),
       window.userMessageNode === document.querySelector('.chat-user')]), [true, true, true]);
+    assert.equal(await page.evaluate(() => window.liveReplyNode.querySelector('.chat-message-header').getBoundingClientRect().height),
+      await page.evaluate(() => window.liveHeaderHeight));
     assert.equal(await assistant.locator('details').getAttribute('open'), null);
     await assistant.getByText('Activity', { exact: true }).click();
     await assistant.getByText('Done', { exact: true }).waitFor();
