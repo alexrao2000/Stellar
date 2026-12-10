@@ -76,6 +76,8 @@ class ChatOutputLimit(HTTPException):
 
 
 class DailyTask(BaseModel):
+    """A new task that repeats every day with no end date. Stellar has no one-time tasks: for a one-time
+    reminder or errand, do not draft this. Explain that tasks repeat daily and ask first."""
     kind: Literal['daily_task']
     title: Title
     optional: bool = False
@@ -224,7 +226,8 @@ TOOLS = [
               'summary': {'type': 'boolean', 'description': 'For a task range, return per-task counts by status.'},
               'location': {'type': 'string', 'description': 'For weather, any city or postal code. Defaults to the saved weather city.'},
           }, 'required': ['area'], 'additionalProperties': False}),
-    _tool('propose_changes', 'Draft up to five changes for the user to review. No change executes here.',
+    _tool('propose_changes', 'Draft up to five changes for the user to review. No change executes here. '
+          'A daily_task repeats every day forever, so never draft one for a one-time request.',
           {'type': 'object', '$defs': _action_definitions, 'properties': {'actions': {**_action_schema, 'maxItems': 5}},
            'required': ['actions'], 'additionalProperties': False}),
 ]
