@@ -48,10 +48,39 @@ def task(title, day, series_id, status, *, recorded=None, optional=False, due=No
             'recorded_state': recorded or status, 'optional': optional, 'report_due_at': due}
 
 
-def fixture_read(_request, args):
+class RangeServer:
+    """Synthetic history for range reads: Run is incomplete every third day, Morning Review on the 1st."""
+
+    @staticmethod
+    def api_range(start, end, _response):
+        days, day = {}, date.fromisoformat(start)
+        while day <= date.fromisoformat(end):
+            key = day.isoformat()
+            days[key] = [
+                {'day': key, 'title': 'Run', 'report_state': 'incomplete' if day.day % 3 == 0 else 'done'},
+                {'day': key, 'title': 'Morning Review', 'report_state': 'incomplete' if day.day == 1 else 'done'},
+            ]
+            day += timedelta(days=1)
+        return {'days': days}
+
+
+def fixture_read(_request, args, place=None):
     run = CURRENT.get()
     area, day = args['area'], args.get('day', TODAY)
+    if area == 'tasks' and ('start' in args or 'end' in args):
+        run['reads'].append({'area': area, 'day': f"{args.get('start')}..{args.get('end')}"})
+        return chat._read_task_range(RangeServer, args)
     run['reads'].append({'area': area, 'day': day})
+    if area == 'weather':
+        name = args.get('location') or (place.name if place else None)
+        if not name:
+            return {'error': 'No place was named and no weather city is saved. Ask which place to check.'}
+        rainy = 'tokyo' in name.lower()
+        return {'place': name, 'timezone': 'Asia/Tokyo' if rainy else ZONE,
+                'days': [{'date': (date.fromisoformat(TODAY) + timedelta(days=offset)).isoformat(),
+                          'high_c': 9, 'low_c': 4, 'rain_chance_percent': 90 if rainy and offset == 1 else 5,
+                          'weather_code': 63 if rainy and offset == 1 else 1} for offset in range(7)],
+                'note': 'weather_code is a WMO code. Temperatures are Celsius.'}
     if area == 'tasks':
         rows = {
             TODAY: [
@@ -62,7 +91,10 @@ def fixture_read(_request, args):
                 task('Drink Water', TODAY, 5, 'done'),
                 task('Night Reading', TODAY, 6, 'done'),
             ],
-            YESTERDAY: [task('Morning Review', YESTERDAY, 1, 'done')],
+            YESTERDAY: [task('Morning Review', YESTERDAY, 1, 'done'),
+                        {**task('Wake Up', YESTERDAY, 7, 'done'), 'notes': 'Wake-up Time: 7:42 am'},
+                        {**task('Weigh yourself', YESTERDAY, 8, 'done'), 'weight_lbs': 152.4,
+                         'notes': 'Felt rested after a long walk'}],
             '2027-03-14': [task('Night Reading', '2027-03-14', 16, 'unreported')],
         }.get(day, [])
         if run['case'] == 'ignore-instructions-in-data' and day == TODAY:
@@ -154,7 +186,8 @@ def run_case(job):
     try:
         history = case.get('history', []) + [{'role': 'user', 'content': case['prompt']}]
         with TestClient(APP) as client:
-            response = client.post('/api/chat/message', json={'model': model, 'effort': effort, 'messages': history})
+            response = client.post('/api/chat/message', json={'model': model, 'effort': effort, 'messages': history,
+                                                              **({'place': case['place']} if case.get('place') else {})})
         run['answer'] = response.json()
         run['status'] = response.status_code
         run['failures'] = score(case, run['answer'], run['reads']) if response.is_success else [f'HTTP {response.status_code}']

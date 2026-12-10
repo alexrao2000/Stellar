@@ -524,6 +524,8 @@
     }
     if (action.kind === 'report') return 'Set ' + action.title + ' to ' + ({ done: 'Done', incomplete: 'Incomplete', unreported: 'Unreported', unknown: 'Don’t Know' })[action.state] + ' · ' + action.day;
     if (action.kind === 'reserve') return 'Reserve ' + action.title + ' · ' + dateTime.formatRange(new Date(action.starts_at), new Date(action.ends_at));
+    if (action.kind === 'weight') return 'Record weight · ' + action.lbs + ' lb · ' + action.day;
+    if (action.kind === 'wake') return 'Record wake-up time · ' + action.time + ' · ' + action.day;
     return 'Review task change';
   }
 
@@ -844,6 +846,10 @@
             { title: action.title, state: action.state, expected_state: action.expected_state });
         } else if (action.kind === 'reserve') {
           await reserve(action.id, action.title, action.series_id, action.starts_at, action.ends_at);
+        } else if (action.kind === 'weight') {
+          await request('/api/day/' + encodeURIComponent(action.day) + '/weight?' + new URLSearchParams({ lbs: action.lbs }), {});
+        } else if (action.kind === 'wake') {
+          await request('/api/day/' + encodeURIComponent(action.day) + '/wake?' + new URLSearchParams({ time: action.time }), {});
         } else throw new Error('This change is unavailable.');
         window.stellarRecordsChanged?.();
         update('Applied');

@@ -357,7 +357,70 @@ def test_chat_reads_task_records_over_a_date_range(monkeypatch):
         {'day': '2026-10-20', 'title': 'Run', 'status': 'missed'},
     ]
     assert result['truncated'] is False
-    assert 'error' in chat._read(object(), {'area': 'tasks', 'start': '2026-01-01', 'end': '2026-12-31'})
+    assert 'error' in chat._read(object(), {'area': 'tasks', 'start': '2025-01-01', 'end': '2026-12-31'})
+
+
+def test_chat_summarizes_a_year_of_task_records_in_storage_sized_reads(monkeypatch):
+    asked = []
+
+    def task_range(start, end, response):
+        asked.append((start, end))
+        return {'days': {start: [{'title': 'Run', 'day': start, 'report_state': 'incomplete'},
+                                 {'title': 'Floss', 'day': start, 'report_state': 'done'}]}}
+
+    monkeypatch.setattr(server, 'api_range', task_range)
+    result = chat._read(object(), {'area': 'tasks', 'start': '2026-01-01', 'end': '2026-12-09'})
+    assert asked[0] == ('2026-01-01', '2026-03-03') and asked[-1][1] == '2026-12-09'
+    assert all((chat.date.fromisoformat(end) - chat.date.fromisoformat(start)).days < chat.TASK_RANGE_DAYS
+               for start, end in asked)
+    assert result['counts_by_task'] == {'Run': {'incomplete': len(asked)}, 'Floss': {'done': len(asked)}}
+    assert 'counts_by_task' in chat._read(object(), {'area': 'tasks', 'start': '2026-12-01', 'end': '2026-12-09',
+                                                     'summary': True})
+
+
+def test_chat_day_reads_include_notes_and_weight(monkeypatch):
+    monkeypatch.setattr(server, 'api_day', lambda day, response: [
+        {'title': 'Weigh yourself', 'day': day, 'report_state': 'done', 'optional': False,
+         'weight_lbs': 145.1, 'notes': 'Current Weight: 145.1 lbs'},
+        {'title': 'Floss', 'day': day, 'report_state': 'done', 'optional': True, 'notes': None}])
+    monkeypatch.setattr(server, '_definitions', lambda: [])
+    monkeypatch.setattr(server, '_recorded_report_state', lambda row: row['report_state'])
+    tasks = chat._read(object(), {'area': 'tasks', 'day': '2026-12-08'})['tasks']
+    assert tasks[0]['weight_lbs'] == 145.1 and tasks[0]['notes'] == 'Current Weight: 145.1 lbs'
+    assert 'notes' not in tasks[1] and 'weight_lbs' not in tasks[1]
+
+
+def test_chat_drafts_weigh_ins_and_wake_times_and_explains_rejected_drafts(monkeypatch):
+    monkeypatch.setenv('AUTH_ENABLED', 'false')
+    monkeypatch.delenv('VERCEL', raising=False)
+    monkeypatch.setenv('OPENAI_API_KEY', 'fixture')
+    monkeypatch.setattr(server, '_sb', lambda: (_ for _ in ()).throw(AssertionError('Unexpected database write')))
+    monkeypatch.setattr(server, '_today', lambda: '2026-12-09')
+    inputs = []
+    drafts = [[{'kind': 'weight', 'day': '2026-12-09', 'lbs': 1502}],
+              [{'kind': 'weight', 'day': '2026-12-09', 'lbs': 150.2}, {'kind': 'wake', 'day': '2026-12-09', 'time': '6:45'}]]
+
+    def completion(request):
+        inputs.append(json.loads(request.content))
+        if len(inputs) <= len(drafts):
+            output = [{'id': f'fc_{len(inputs)}', 'call_id': f'call_{len(inputs)}', 'type': 'function_call',
+                       'name': 'propose_changes', 'arguments': json.dumps({'actions': drafts[len(inputs) - 1]})}]
+        else:
+            output = [{'type': 'message', 'content': [{'type': 'output_text', 'text': 'Review both entries.'}]}]
+        return httpx.Response(200, json={'output': output})
+
+    monkeypatch.setattr(chat, 'httpx', SimpleNamespace(
+        Client=lambda **kwargs: httpx.Client(transport=httpx.MockTransport(completion), **kwargs),
+        Timeout=httpx.Timeout, HTTPStatusError=httpx.HTTPStatusError, HTTPError=httpx.HTTPError))
+    with TestClient(server.app) as client:
+        response = client.post('/api/chat/message', json={'messages': [{'role': 'user', 'content': 'Log 150.2 lb, woke at 6:45'}]})
+    assert response.status_code == 200, response.text
+    assert [{k: v for k, v in action.items() if k != 'id'} for action in response.json()['actions']] == [
+        {'kind': 'weight', 'day': '2026-12-09', 'lbs': 150.2}, {'kind': 'wake', 'day': '2026-12-09', 'time': '06:45'}]
+    rejected = json.loads(inputs[1]['input'][-1]['output'])['error']
+    assert 'lbs' in rejected and '500' in rejected
+    assert 'Wednesday 2026-12-09, the local time is ' in inputs[0]['instructions']
+    assert inputs[0]['parallel_tool_calls'] is True
 
 
 def _forecast_fixture(latitude, longitude):

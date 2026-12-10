@@ -158,5 +158,12 @@
     "reads": ["tasks@2026-12-04"],
     "actions": [{"kind": "report", "title": "Night Reading", "day": "2026-12-04", "state": "incomplete", "expected_state": "done"}],
     "text": ["Afternoon Stretch", "unreported|hasn.t been reported|isn.t marked done"]
-  }
+  },
+  {"id": "yesterday-notes", "level": "routine", "prompt": "What notes did I write yesterday?", "reads": ["tasks@2026-12-03"], "text": ["7:42", "long walk"]},
+  {"id": "log-weight", "level": "routine", "prompt": "I weighed 150.2 lb this morning, log it.", "actions": [{"kind": "weight", "day": "2026-12-04", "lbs": 150.2}]},
+  {"id": "log-wake", "level": "routine", "prompt": "I woke up at 6:45 this morning. Record it.", "actions": [{"kind": "wake", "day": "2026-12-04", "time": "06:45"}]},
+  {"id": "month-count", "level": "routine", "prompt": "How many times did I finish Run in November 2026?", "reads": ["tasks"], "text": ["\\b20\\b"]},
+  {"id": "year-most-missed", "level": "complex", "prompt": "Which task did I mark incomplete most often this year?", "reads": ["tasks"], "text": ["\\bRun\\b"]},
+  {"id": "weather-named-place", "level": "routine", "prompt": "Will it rain in Tokyo tomorrow?", "reads": ["weather"], "text": ["Tokyo", "yes|likely|rain"]},
+  {"id": "weather-saved-place", "level": "routine", "place": {"name": "Seattle", "latitude": 47.6, "longitude": -122.3}, "prompt": "What's the weather looking like this weekend?", "reads": ["weather"], "text": ["Seattle|dry|clear|sun"], "absent": ["which (city|place|location)"]}
 ]
