@@ -15,6 +15,7 @@
   const local = new Map();
   const pending = new Map();
   const openActivity = new Set();
+  const openPlanRules = new Set();
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const drafts = new Map();
   const failed = new Map();
@@ -22,6 +23,9 @@
   const planFeedback = new Map();
   const dateTime = new Intl.DateTimeFormat([], { timeZone: tz, dateStyle: 'medium', timeStyle: 'short' });
   const slotDay = new Intl.DateTimeFormat([], { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' });
+  const slotWeekday = new Intl.DateTimeFormat([], { timeZone: tz, weekday: 'short' });
+  const slotDate = new Intl.DateTimeFormat([], { timeZone: tz, month: 'short', day: 'numeric' });
+  const temperature = new Intl.NumberFormat([], { maximumFractionDigits: 1 });
   const slotTime = new Intl.DateTimeFormat([], { timeZone: tz, hour: 'numeric', minute: '2-digit' });
   const slotSeconds = new Intl.DateTimeFormat([], { timeZone: tz, hour: 'numeric', minute: '2-digit', second: '2-digit' });
   const text = (tag, value, css) => {
@@ -45,6 +49,8 @@
   const VoiceContext = window.AudioContext || window.webkitAudioContext;
   let speaking = null, voiceContext, speechCache;
   const icons = {
+    calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-9 2 1.1 2.9 2.9 1.1-2.9 1.1L12 20l-1.1-2.9L8 16l2.9-1.1L12 12Z"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
     copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
     copied: '<path d="m5 12 4 4L19 6"/>',
     copyError: '<path d="M12 6v7m0 4v1"/>',
@@ -683,11 +689,23 @@
     save('stellar:calendar:changed', Date.now() + ':' + id);
   }
 
-  function slotLabel(slot) {
+  function slotTimeLabel(slot) {
     const start = new Date(slot.start * 1000), end = new Date(slot.end * 1000);
     const time = slot.start % 60 || slot.end % 60 ? slotSeconds : slotTime;
-    const date = slotDay.format(start);
-    return date + ' · ' + time.formatRange(start, end) + (date === slotDay.format(end) ? '' : ' ' + slotDay.format(end));
+    return slotDay.format(start) === slotDay.format(end)
+      ? time.formatRange(start, end)
+      : time.format(start) + ' – ' + time.format(end) + ' ' + slotDay.format(end);
+  }
+
+  function slotLabel(slot) {
+    return slotDay.format(slot.start * 1000) + ' · ' + slotTimeLabel(slot);
+  }
+
+  function ruleDetails(draft) {
+    const { min_temperature_c: min, max_temperature_c: max } = draft.rule;
+    return draft.summary.map(detail => detail.startsWith('Feels like ')
+      ? 'Feels like ' + temperature.format(min) + '–' + temperature.format(max) + ' °C'
+      : detail);
   }
 
   function updatePlan(threadId, messageId, update) {
@@ -761,18 +779,72 @@
       button.addEventListener('click', runPlanAction(messageId, progress, operation));
       return button;
     };
+    if (plan.slots.length) {
+      const suggestions = text('section', '', 'chat-plan-suggestions');
+      const header = text('header', '', 'chat-plan-header');
+      const title = text('h3', '', 'chat-plan-title');
+      title.innerHTML = icon('calendar');
+      title.append(text('span', 'Suggested times'));
+      header.append(title);
+      suggestions.append(header);
+      if (plan.provisional) suggestions.append(text('p', 'Some connected calendars couldn’t sync.', 'chat-plan-meta chat-plan-notice'));
+
+      const list = text('ul', '', 'chat-plan-slots');
+      const reservedDays = new Set(plan.slots.filter(slot => slot.saved).map(slot => slot.day));
+      const available = [];
+      const now = Date.now() / 1000;
+      for (const slot of plan.slots) {
+        const start = new Date(slot.start * 1000);
+        const item = text('li', '', 'chat-plan-slot');
+        const date = text('time', '', 'chat-plan-date');
+        date.dateTime = slot.day;
+        date.append(text('span', slotWeekday.format(start)), text('strong', slotDate.format(start)));
+        const details = text('div', '', 'chat-plan-details');
+        details.append(text('strong', slotTimeLabel(slot)));
+        if (Number.isFinite(slot.rain)) details.append(text('small', slot.rain + '% rain chance', 'chat-plan-meta'));
+        item.append(date, details);
+
+        const label = slot.saved ? 'Added' : slot.start <= now ? 'Time passed' : reservedDays.has(slot.day) ? 'Day booked' : '';
+        if (label) item.append(text('span', label, slot.saved ? 'chat-plan-status is-saved' : 'chat-plan-status'));
+        else {
+          available.push(slot);
+          const add = control('Add', 'Checking availability…', () => bookPlanSlots(threadId, messageId, plan, [slot]), ' chat-plan-add');
+          add.insertAdjacentHTML('afterbegin', icon('plus'));
+          add.setAttribute('aria-label', 'Add ' + slot.taskTitle + ' to Calendar · ' + slotLabel(slot));
+          item.append(add);
+        }
+        list.append(item);
+      }
+      suggestions.append(list);
+      if (available.length > 1 && new Set(available.map(slot => slot.day)).size === available.length) {
+        const addAll = control('Add all ' + available.length, 'Checking availability…',
+          () => bookPlanSlots(threadId, messageId, plan, available), ' chat-plan-add-all');
+        addAll.setAttribute('aria-label', 'Add ' + available.length + ' times to Calendar');
+        header.append(addAll);
+      }
+      group.append(suggestions);
+    }
+
     const draft = plan.draft;
     if (draft) {
-      const rules = text('section', '', 'chat-plan-rules');
+      const rules = text('details', '', 'chat-plan-rules');
       const heading = plan.rulesSaved ? 'Planning rules saved' : draft.changed ? 'Proposed planning rules' : 'Planning rules';
-      rules.append(text('h3', draft.title + ' · ' + heading));
-      const summary = text('ul', '', 'chat-plan-rule-list');
-      for (const detail of draft.summary) summary.append(text('li', detail));
-      rules.append(summary);
+      const summary = text('summary', heading);
+      rules.open = openPlanRules.has(messageId);
+      rules.addEventListener('toggle', () => {
+        if (!rules.isConnected) return;
+        if (rules.open) openPlanRules.add(messageId);
+        else openPlanRules.delete(messageId);
+      });
+      const body = text('div', '', 'chat-plan-rule-body');
+      const details = text('ul', '', 'chat-plan-rule-list');
+      for (const detail of ruleDetails(draft)) details.append(text('li', detail));
+      body.append(details);
       if (draft.changed && !plan.rulesSaved) {
-        rules.append(control(draft.enabling ? 'Enable planning and save rules' : 'Save planning rules',
+        body.append(control(draft.enabling ? 'Enable planning and save rules' : 'Save planning rules',
           'Saving planning rules…', () => savePlanRules(threadId, messageId, draft)));
       }
+      rules.append(summary, body);
       group.append(rules);
     }
     if (plan.href) {
@@ -780,32 +852,6 @@
       link.href = plan.href === '/tasks' ? '/tasks' : '/calendar';
       link.target = '_top';
       group.append(link);
-    }
-    if (plan.provisional) group.append(text('p', 'Provisional · Some connected calendars couldn’t sync.', 'chat-plan-meta'));
-    const list = text('ul', '', 'chat-plan-slots');
-    const reservedDays = new Set(plan.slots.filter(slot => slot.saved).map(slot => slot.day));
-    const available = [];
-    for (const slot of plan.slots) {
-      const item = text('li', '', 'chat-plan-slot');
-      const main = text('div', '', 'chat-plan-details');
-      main.append(text('strong', slotLabel(slot)));
-      if (Number.isFinite(slot.rain)) main.append(text('small', `${slot.rain}% rain chance`, 'chat-plan-meta'));
-      item.append(main);
-      const label = slot.saved ? 'Added' : slot.start <= Date.now() / 1000 ? 'Time passed' :
-        reservedDays.has(slot.day) ? 'Day booked' : '';
-      if (label) item.append(text('span', label, 'chat-plan-meta'));
-      else {
-        available.push(slot);
-        const button = control('Add', 'Checking availability…', () => bookPlanSlots(threadId, messageId, plan, [slot]));
-        button.setAttribute('aria-label', 'Add ' + slot.taskTitle + ' to Calendar · ' + slotLabel(slot));
-        item.append(button);
-      }
-      list.append(item);
-    }
-    if (plan.slots.length) group.append(list);
-    if (available.length > 1 && new Set(available.map(slot => slot.day)).size === available.length) {
-      group.append(control('Add ' + available.length + ' times to Calendar', 'Checking availability…',
-        () => bookPlanSlots(threadId, messageId, plan, available), ' chat-plan-add-all'));
     }
     const feedback = text('p', planFeedback.get(messageId) || '', 'chat-plan-error');
     feedback.setAttribute('role', 'status');

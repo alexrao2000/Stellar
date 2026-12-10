@@ -63,7 +63,7 @@ async function check(engine, mobile) {
     const bookings = [], ruleWrites = [];
     let ruleVersion = '2026-11-15T12:00:00Z';
     let rule = { enabled: false, duration_minutes: 15, earliest: 480, latest: 780, weather: 'any', daylight_only: false,
-      buffer_minutes: 0, max_rain_percent: 30, max_wind_kph: 40, min_temperature_c: 2, max_temperature_c: 30 };
+      buffer_minutes: 0, max_rain_percent: 30, max_wind_kph: 40, min_temperature_c: 2.2222222222222223, max_temperature_c: 30 };
     const firstReply = new Promise(resolve => { release = resolve; });
     const firstTitle = new Promise(resolve => { releaseTitle = resolve; });
     await context.route('**/*', async route => {
@@ -384,18 +384,37 @@ async function check(engine, mobile) {
     assert.equal(await slots.count(), 3);
     assert.match(await slots.first().textContent(), /Nov 17/);
     assert.match(await slots.last().textContent(), /Nov 19/);
-    const preview = page.getByRole('heading', { name: /Run · Proposed planning rules/ });
-    await preview.waitFor();
+    const suggestions = page.locator('.chat-plan-suggestions');
+    const rules = page.locator('.chat-plan-rules');
+    const preview = rules.locator('summary');
+    assert.equal(await preview.textContent(), 'Proposed planning rules');
+    assert.equal(await page.getByText('Daylight only', { exact: true }).isVisible(), false);
+    if (mobile) await page.setViewportSize({ width: 320, height: 844 });
+    await slots.last().scrollIntoViewIfNeeded();
+    const bounds = await suggestions.evaluate(panel => {
+      const rows = Array.from(panel.querySelectorAll('li'), row => {
+        const details = row.querySelector('.chat-plan-details').getBoundingClientRect();
+        const add = row.querySelector('button').getBoundingClientRect();
+        return { detailsRight: details.right, addLeft: add.left, addRight: add.right };
+      });
+      return { rows, right: panel.getBoundingClientRect().right, viewport: document.documentElement.clientWidth };
+    });
+    assert(bounds.right <= bounds.viewport, 'The suggestions panel fits the transcript width');
+    for (const row of bounds.rows) assert(row.detailsRight < row.addLeft && row.addRight < bounds.right,
+      'Dates, times, and booking controls occupy separate space');
+    await snap('recommendation');
+    await preview.press('Enter');
     await page.getByText('Daylight only', { exact: true }).waitFor();
+    await page.getByText('Feels like 2.2–30 °C', { exact: true }).waitFor();
     assert.equal(ruleWrites.length, 0);
     assert.equal(bookings.length, 0);
-    await snap('recommendation');
     await page.getByRole('button', { name: 'Enable planning and save rules' }).click();
-    await page.getByRole('heading', { name: /Run · Planning rules saved/ }).waitFor();
+    await rules.getByText('Planning rules saved', { exact: true }).waitFor();
+    assert.equal(await rules.evaluate(details => details.open), true);
     assert.equal(ruleWrites.length, 1);
     assert.deepEqual(rule, { enabled: true, duration_minutes: 10, duration_seconds: 600, earliest: 510,
       latest: 780, weather: 'dry', daylight_only: true, buffer_minutes: 5, max_rain_percent: 30,
-      max_wind_kph: 40, min_temperature_c: 2, max_temperature_c: 30 });
+      max_wind_kph: 40, min_temperature_c: 2.2222222222222223, max_temperature_c: 30 });
     assert.equal(bookings.length, 0);
     nextDayBusy = true;
     await page.getByRole('button', { name: 'Add 3 times to Calendar' }).click();
