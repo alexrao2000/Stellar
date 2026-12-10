@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from src import chat, chat_speech, chat_tracing, server
 
@@ -478,3 +479,50 @@ def test_chat_plans_can_name_a_place_and_requests_carry_the_saved_city(monkeypat
     assert response.status_code == 200, response.text
     assert response.json()['plan']['location'] == 'Seattle'
     assert seen['place'].name == 'Portland'
+
+
+def test_chat_drafts_calendar_events_for_review(monkeypatch):
+    monkeypatch.setenv('AUTH_ENABLED', 'false')
+    monkeypatch.delenv('VERCEL', raising=False)
+    monkeypatch.setenv('OPENAI_API_KEY', 'fixture')
+    monkeypatch.setattr(server, '_sb', lambda: (_ for _ in ()).throw(AssertionError('Unexpected database write')))
+    monkeypatch.setattr(server, '_today', lambda: '2026-12-09')
+    inputs = []
+    drafts = [[{'kind': 'event', 'title': 'Dentist', 'starts_at': '2026-12-11T15:00:00-08:00',
+                'ends_at': '2026-12-11T14:00:00-08:00'}],
+              [{'kind': 'event', 'title': 'Dentist', 'notes': 'Bring forms', 'starts_at': '2026-12-11T14:00:00-08:00',
+                'ends_at': '2026-12-11T15:00:00-08:00'},
+               {'kind': 'event', 'title': 'Trip', 'all_day': True, 'starts_at': '2026-12-20T00:00:00-08:00',
+                'ends_at': '2026-12-22T00:00:00-08:00'}]]
+
+    def completion(request):
+        inputs.append(json.loads(request.content))
+        if len(inputs) <= len(drafts):
+            output = [{'id': f'fc_{len(inputs)}', 'call_id': f'call_{len(inputs)}', 'type': 'function_call',
+                       'name': 'propose_changes', 'arguments': json.dumps({'actions': drafts[len(inputs) - 1]})}]
+        else:
+            output = [{'type': 'message', 'content': [{'type': 'output_text', 'text': 'Review both events.'}]}]
+        return httpx.Response(200, json={'output': output})
+
+    monkeypatch.setattr(chat, 'httpx', SimpleNamespace(
+        Client=lambda **kwargs: httpx.Client(transport=httpx.MockTransport(completion), **kwargs),
+        Timeout=httpx.Timeout, HTTPStatusError=httpx.HTTPStatusError, HTTPError=httpx.HTTPError))
+    with TestClient(server.app) as client:
+        response = client.post('/api/chat/message', json={'messages': [{'role': 'user', 'content': 'Add my dentist visit'}]})
+    assert response.status_code == 200, response.text
+    actions = response.json()['actions']
+    assert [action['kind'] for action in actions] == ['event', 'event'] and all(action['id'] for action in actions)
+    assert actions[0]['notes'] == 'Bring forms' and actions[0]['all_day'] is False
+    assert actions[1]['all_day'] is True and actions[1]['notes'] == ''
+    assert 'end after it starts' in json.loads(inputs[1]['input'][-1]['output'])['error']
+    assert 'add something to the calendar' in inputs[0]['instructions']
+
+
+@pytest.mark.parametrize('event', [
+    {'starts_at': '2026-12-11T14:00:00', 'ends_at': '2026-12-11T15:00:00'},
+    {'starts_at': '2026-12-01T00:00:00-08:00', 'ends_at': '2027-01-05T00:00:00-08:00'},
+    {'all_day': True, 'starts_at': '2026-12-11T09:00:00-08:00', 'ends_at': '2026-12-12T00:00:00-08:00'},
+])
+def test_calendar_event_drafts_reject_invalid_times(event):
+    with pytest.raises(ValidationError):
+        chat.Actions.validate_python([{'kind': 'event', 'title': 'Dentist', **event}])

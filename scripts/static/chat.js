@@ -515,6 +515,11 @@
     }
   }
 
+  function allDayRange(starts, ends) {
+    const first = starts.slice(0, 10), last = new Date(Date.parse(ends.slice(0, 10) + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+    return first === last ? first + ' · all day' : first + ' – ' + last + ' · all day';
+  }
+
   function description(action) {
     if (action.kind === 'daily_task') {
       const day = action.starts_on ? '; starts ' + action.starts_on : '';
@@ -524,6 +529,8 @@
     }
     if (action.kind === 'report') return 'Set ' + action.title + ' to ' + ({ done: 'Done', incomplete: 'Incomplete', unreported: 'Unreported', unknown: 'Don’t Know' })[action.state] + ' · ' + action.day;
     if (action.kind === 'reserve') return 'Reserve ' + action.title + ' · ' + dateTime.formatRange(new Date(action.starts_at), new Date(action.ends_at));
+    if (action.kind === 'event') return 'Add event · ' + action.title + ' · ' + (action.all_day
+      ? allDayRange(action.starts_at, action.ends_at) : dateTime.formatRange(new Date(action.starts_at), new Date(action.ends_at)));
     if (action.kind === 'weight') return 'Record weight · ' + action.lbs + ' lb · ' + action.day;
     if (action.kind === 'wake') return 'Record wake-up time · ' + action.time + ' · ' + action.day;
     return 'Review task change';
@@ -846,6 +853,10 @@
             { title: action.title, state: action.state, expected_state: action.expected_state });
         } else if (action.kind === 'reserve') {
           await reserve(action.id, action.title, action.series_id, action.starts_at, action.ends_at);
+        } else if (action.kind === 'event') {
+          await request('/api/calendar/events', { id: action.id, title: action.title, notes: action.notes || '',
+            starts_at: action.starts_at, ends_at: action.ends_at, all_day: !!action.all_day, kind: 'event' });
+          save('stellar:calendar:changed', Date.now() + ':' + action.id);
         } else if (action.kind === 'weight') {
           await request('/api/day/' + encodeURIComponent(action.day) + '/weight?' + new URLSearchParams({ lbs: action.lbs }), {});
         } else if (action.kind === 'wake') {

@@ -126,6 +126,26 @@ class Reserve(BaseModel):
         return self
 
 
+class Event(BaseModel):
+    """A one-time event on Stellar's own calendar, such as an appointment. Draft it only when the user asks to add
+    something to the calendar. Not for booking an existing task: use reserve for that."""
+    kind: Literal['event']
+    title: Title
+    notes: Annotated[str, StringConstraints(max_length=2000, strip_whitespace=True)] = ''
+    starts_at: AwareDatetime
+    ends_at: AwareDatetime
+    all_day: bool = Field(False, description='For all-day events, start and end at local midnight; '
+                                             'a one-day event ends at midnight the next day.')
+
+    @model_validator(mode='after')
+    def ordered_times(self):
+        if not timedelta(0) < self.ends_at - self.starts_at <= timedelta(days=31):
+            raise ValueError('An event must end after it starts and last at most 31 days.')
+        if self.all_day and any(moment.time() != datetime.min.time() for moment in (self.starts_at, self.ends_at)):
+            raise ValueError('An all-day event must start and end at local midnight.')
+        return self
+
+
 class TaskPlanConstraints(BaseModel):
     earliest: int | None = Field(None, ge=0, le=1439, description='Earliest local minute after midnight.')
     latest: int | None = Field(None, ge=0, le=1440, description='Latest local finish minute. May wrap to the next day.')
@@ -149,7 +169,7 @@ class TaskPlan(BaseModel):
     constraints: TaskPlanConstraints | None = None
 
 
-Actions = TypeAdapter(list[Annotated[DailyTask | Report | Reserve | Weight | Wake, Field(discriminator='kind')]])
+Actions = TypeAdapter(list[Annotated[DailyTask | Report | Reserve | Event | Weight | Wake, Field(discriminator='kind')]])
 _action_schema = Actions.json_schema()
 _action_schema['items'] = {'anyOf': _action_schema['items']['oneOf']}  # The kind const picks the type; omit the discriminator keyword.
 _action_definitions = _action_schema.pop('$defs')
@@ -172,6 +192,9 @@ and task names. The user reviews each action. Never say an action was already sa
 To log a weigh-in or wake-up time, draft a weight or wake action, never a report.
 A daily_task repeats every day. For a one-time reminder or errand, explain that Stellar tasks
 repeat daily and ask before drafting one.
+When the user asks to add something to the calendar, draft an event action with
+offset-aware times in the app timezone. Use an event, not a daily_task, for a one-time
+appointment the user wants on the calendar.
 If they ask to organize work, use today's existing tasks, deadlines and blocked
 calendar times to suggest an order. When the user asks when they can do a task,
 always use plan_task, even if planning is disabled or today's task is complete.
