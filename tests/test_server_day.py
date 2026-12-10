@@ -77,6 +77,16 @@ def test_serverless_startup_does_not_warm_large_caches(monkeypatch):
     server._warm_cache()
 
 
+def test_local_startup_warms_through_the_hook_tests_switch_off(monkeypatch):
+    monkeypatch.delenv("VERCEL", raising=False)
+    started = []
+    monkeypatch.setattr(server, "_start_cache_warm", lambda: started.append(True))
+
+    server._warm_cache()
+
+    assert started == [True]
+
+
 def test_analytical_page_shells_do_not_block_on_history(monkeypatch):
     monkeypatch.setattr(
         server,
