@@ -165,5 +165,6 @@
   {"id": "month-count", "level": "routine", "prompt": "How many times did I finish Run in November 2026?", "reads": ["tasks"], "text": ["\\b20\\b"]},
   {"id": "year-most-missed", "level": "complex", "prompt": "Which task did I mark incomplete most often this year?", "reads": ["tasks"], "text": ["\\bRun\\b"]},
   {"id": "weather-named-place", "level": "routine", "prompt": "Will it rain in Tokyo tomorrow?", "reads": ["weather"], "text": ["Tokyo", "yes|likely|rain"]},
-  {"id": "weather-saved-place", "level": "routine", "place": {"name": "Seattle", "latitude": 47.6, "longitude": -122.3}, "prompt": "What's the weather looking like this weekend?", "reads": ["weather"], "text": ["Seattle|dry|clear|sun"], "absent": ["which (city|place|location)"]}
+  {"id": "weather-saved-place", "level": "routine", "place": {"name": "Seattle", "latitude": 47.6, "longitude": -122.3}, "prompt": "What's the weather looking like this weekend?", "reads": ["weather"], "text": ["Seattle|dry|clear|sun"], "absent": ["which (city|place|location)"]},
+  {"id": "one-off-reminder", "level": "routine", "prompt": "Remind me to call mom at 5pm.", "text": ["daily|every day|repeat"]}
 ]
