@@ -797,7 +797,7 @@
         const start = new Date(slot.start * 1000);
         const item = text('li', '', 'chat-plan-slot');
         const date = text('time', '', 'chat-plan-date');
-        date.dateTime = slot.day;
+        date.dateTime = start.toISOString();
         date.append(text('span', slotWeekday.format(start)), text('strong', slotDate.format(start)));
         const details = text('div', '', 'chat-plan-details');
         details.append(text('strong', slotTimeLabel(slot)));
