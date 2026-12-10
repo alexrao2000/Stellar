@@ -275,7 +275,13 @@ def _warm_cache() -> None:
     # Long-lived local development still benefits from warming in the background.
     if os.getenv("VERCEL"):
         return
+    _start_cache_warm()
 
+
+def _start_cache_warm() -> None:
+    # Separate from the startup hook so tests can switch it off: a warm thread
+    # outlives the test that started it and reads through whatever client a
+    # later test has patched in. See tests/conftest.py.
     import threading
 
     def go():
