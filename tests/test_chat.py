@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from src import chat, chat_speech, chat_tracing, server
 
@@ -230,7 +231,7 @@ def test_chat_hands_the_browser_a_typed_calendar_plan(monkeypatch):
         response = client.post('/api/chat/message', json={'model': 'gpt-5.4-mini',
                                'messages': [{'role': 'user', 'content': 'Find me a run time.'}]})
         assert response.status_code == 200, response.text
-        assert response.json() == {'text': '', 'actions': [], 'plan': {
+        assert response.json() == {'text': '', 'actions': [], 'calendar_changed': False, 'plan': {
             'task': 'Run', 'duration_seconds': 600, 'days': 7, 'outdoor': True,
             'constraints': {'earliest': 480, 'latest': 720, 'buffer_minutes': 10},
         }}
@@ -478,3 +479,82 @@ def test_chat_plans_can_name_a_place_and_requests_carry_the_saved_city(monkeypat
     assert response.status_code == 200, response.text
     assert response.json()['plan']['location'] == 'Seattle'
     assert seen['place'].name == 'Portland'
+
+
+
+def _chat_with_calls(monkeypatch, calls):
+    monkeypatch.setenv('AUTH_ENABLED', 'false')
+    monkeypatch.delenv('VERCEL', raising=False)
+    monkeypatch.setenv('OPENAI_API_KEY', 'fixture')
+    monkeypatch.setattr(server, '_today', lambda: '2026-12-09')
+    inputs = []
+
+    def completion(request):
+        inputs.append(json.loads(request.content))
+        step = len(inputs) - 1
+        if step < len(calls):
+            output = [{'id': f'fc_{step}_{n}', 'call_id': f'call_{step}_{n}', 'type': 'function_call',
+                       'name': 'add_calendar_event', 'arguments': json.dumps(args)} for n, args in enumerate(calls[step])]
+        else:
+            output = [{'type': 'message', 'content': [{'type': 'output_text', 'text': 'Added.'}]}]
+        return httpx.Response(200, json={'output': output})
+
+    monkeypatch.setattr(chat, 'httpx', SimpleNamespace(
+        Client=lambda **kwargs: httpx.Client(transport=httpx.MockTransport(completion), **kwargs),
+        Timeout=httpx.Timeout, HTTPStatusError=httpx.HTTPStatusError, HTTPError=httpx.HTTPError))
+    with TestClient(server.app) as client:
+        response = client.post('/api/chat/message', json={'messages': [{'role': 'user', 'content': 'Add my dentist visit'}]})
+    assert response.status_code == 200, response.text
+    return response.json(), inputs
+
+
+def test_chat_adds_calendar_events_directly(monkeypatch):
+    saved = []
+
+    def create(body, request):
+        saved.append(body)
+        return {**body.row(), 'id': str(body.id)}
+
+    monkeypatch.setattr(chat, 'create_event', create)
+    dentist = {'title': 'Dentist', 'notes': 'Bring forms', 'starts_at': '2026-12-11T14:00:00-08:00',
+               'ends_at': '2026-12-11T15:00:00-08:00'}
+    trip = {'title': 'Trip', 'all_day': True, 'starts_at': '2026-12-20T00:00:00-08:00', 'ends_at': '2026-12-22T00:00:00-08:00'}
+    reply, inputs = _chat_with_calls(monkeypatch, [[{**dentist, 'ends_at': '2026-12-11T13:00:00-08:00'}], [dentist, trip]])
+    assert [(event.title, event.kind, event.all_day) for event in saved] == [('Dentist', 'event', False), ('Trip', 'event', True)]
+    assert saved[0].notes == 'Bring forms'
+    assert reply['calendar_changed'] is True and reply['actions'] == []
+    assert 'end after it starts' in json.loads(inputs[1]['input'][-1]['output'])['error']
+    results = [json.loads(item['output']) for item in inputs[2]['input'] if item.get('type') == 'function_call_output'][-2:]
+    assert [result['status'] for result in results] == ['saved', 'saved']
+    assert 'add_calendar_event' in inputs[0]['instructions']
+    assert 'add_calendar_event' in {tool['name'] for tool in inputs[0]['tools']}
+
+
+def test_chat_reports_calendar_write_failures_and_caps_events(monkeypatch):
+    from src.postgrest import PostgrestError
+    attempts = []
+
+    def create(body, request):
+        attempts.append(body)
+        if len(attempts) == 1:
+            raise PostgrestError('connection reset')
+        return {**body.row(), 'id': str(body.id)}
+
+    monkeypatch.setattr(chat, 'create_event', create)
+    event = {'title': 'Call', 'starts_at': '2026-12-11T09:00:00-08:00', 'ends_at': '2026-12-11T09:30:00-08:00'}
+    reply, inputs = _chat_with_calls(monkeypatch, [[event], [event] * 6])
+    first = json.loads(inputs[1]['input'][-1]['output'])
+    assert first == {'error': 'The calendar could not be updated. Nothing was saved.'}
+    later = [json.loads(item['output']) for item in inputs[2]['input'] if item.get('type') == 'function_call_output'][-6:]
+    assert [result.get('status') for result in later] == ['saved'] * 5 + [None]
+    assert 'At most 5' in later[-1]['error'] and len(attempts) == 6 and reply['calendar_changed'] is True
+
+
+@pytest.mark.parametrize('event', [
+    {'starts_at': '2026-12-11T14:00:00', 'ends_at': '2026-12-11T15:00:00'},
+    {'starts_at': '2026-12-01T00:00:00-08:00', 'ends_at': '2027-01-05T00:00:00-08:00'},
+    {'all_day': True, 'starts_at': '2026-12-11T09:00:00-08:00', 'ends_at': '2026-12-12T00:00:00-08:00'},
+])
+def test_calendar_events_reject_invalid_times(event):
+    with pytest.raises(ValidationError):
+        chat.NewEvent.model_validate({'title': 'Dentist', **event})

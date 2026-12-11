@@ -981,6 +981,7 @@
         return { role, content: (history ? content + '\n' + history : content).slice(0, 3000) };
       });
       const data = await requestReply({ messages, ...selection, ...savedPlace() }, stream);
+      if (data.calendar_changed) save('stellar:calendar:changed', Date.now() + ':chat');
       if (signedOut) return;
       let plan;
       if (data.plan) {
