@@ -5,50 +5,47 @@ workspace. Check in from a desktop browser or install it on your phone.
 
 ## Screenshots
 
-These screenshots show the running app with synthetic tasks, records, and weather.
+Captured in Stellar with sample tasks, calendar events, measurements, and forecasts.
 
 ### Space
 
-Daily tasks float inside Constellations alongside undated work arranged as stars.
-Switch between Day, 3 days, Week, Month, and a custom range. Reorder the task list,
-move stars, and connect related work.
+A daily check-in alongside four stars in Constellations. An arrow shows that
+planning the bike ride depends on fixing the bike.
 
-![Stellar Space with daily tasks and undated stars](docs/screenshots/space-desktop.png)
+![Space showing a daily check-in and four Constellation stars](docs/screenshots/space-desktop.png)
 
-### Calendar and Weather
+### Chat and Calendar
 
-Calendar has Day and Week views. The planner suggests several slots that fit a
-task’s duration, allowed hours, weather requirements, and existing events. Confirm
-a suggestion to reserve it. Short tasks use compact, selectable icons with dotted
-leaders to their times. Hover or focus an icon to see its full name.
+Ask for a time to run. Chat offers bookable slots, and Calendar shows suggestions
+alongside existing events. Short slots appear as icons connected to their times.
 
-![Calendar showing events and suggested task slots](docs/screenshots/calendar-desktop.png)
+![Chat with three suggested ten-minute runs and an Add all button](docs/screenshots/chat-desktop.png)
 
-Weather includes current conditions, hourly forecasts, day/night scenes, and an
-outdoor planner. Enable **Use across Stellar** to share the weather background
-across tabs. Saved and recent cities make it easy to return to a forecast.
+![Calendar week view showing events and compact running suggestions](docs/screenshots/calendar-desktop.png)
 
-![Weather with an hourly forecast and outdoor task planner](docs/screenshots/weather-desktop.png)
+### Weather
+
+The hourly forecast and outdoor planner show where a dry window opens up.
+
+![Weather showing hourly conditions and a sunny window for an outdoor task](docs/screenshots/weather-desktop.png)
 
 ### Metrics
 
-Weight, wake times, and task records live together in Metrics. Task charts default
-to the past 365 days, with year choices and **Keep period** for comparisons.
+Track measurements and task history over time. Here, the weight chart shows
+daily entries and a seven-day average.
 
-![Metrics showing synthetic weight records](docs/screenshots/metrics-desktop.png)
+![Metrics showing sample weigh-ins and a seven-day average line](docs/screenshots/metrics-desktop.png)
 
 ### On a phone
 
 <table>
   <tr><th>Space</th><th>Weather</th><th>Install Stellar</th></tr>
   <tr>
-    <td valign="top"><img src="docs/screenshots/space-mobile.png" alt="Mobile daily check-in with task states and measurement inputs" width="240"></td>
-    <td valign="top"><img src="docs/screenshots/weather-mobile.png" alt="Mobile weather forecast with floating close controls" width="240"></td>
-    <td valign="top"><img src="docs/screenshots/phone-app-icon.png" alt="Mobile installation instructions showing Stellar’s actual black and white star icon" width="240"></td>
+    <td valign="top"><img src="docs/screenshots/space-mobile.png" alt="Daily check-in on a phone-sized screen" width="240"></td>
+    <td valign="top"><img src="docs/screenshots/weather-mobile.png" alt="Hourly forecast and a sunny window on a phone-sized screen" width="240"></td>
+    <td valign="top"><img src="docs/screenshots/phone-app-icon.png" alt="Mobile installation guide showing Stellar’s black and white app icon" width="240"></td>
   </tr>
 </table>
-
-The installation screenshot shows the app’s own install dialog.
 
 ## Using the app
 
