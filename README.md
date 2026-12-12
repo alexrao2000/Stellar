@@ -147,6 +147,21 @@ For metadata-only tracing, set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`.
 Set `LANGFUSE_HOST` if the project's HTTPS origin differs from the default.
 Traces include model, effort, timing, token counts, and tool outcomes.
 
+### Develop Chat
+
+Full-screen Chat and mini chat use the same React and TypeScript frontend.
+From the repository root, install the frontend dependencies and rebuild the
+browser asset after changing Chat source.
+
+```bash
+npm --prefix frontend/chat ci
+npm --prefix frontend/chat run build
+npm --prefix frontend/chat run check
+```
+
+Commit the generated `scripts/static/chat.js` with its source. FastAPI serves
+that asset when Chat opens, and CI checks that it matches the TypeScript source.
+
 ## Optional Google Tasks import
 
 The importer reads task lists and parses weight and wake notes. It can backfill

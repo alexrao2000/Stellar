@@ -23,6 +23,10 @@ async function check(engine, mobile) {
     await page.clock.setFixedTime(new Date(hour(12) * 1000));
     const errors = [];
     const sends = [];
+    const chatScripts = [];
+    context.on('request', request => {
+      if (new URL(request.url()).pathname === '/app-assets/chat.js') chatScripts.push(request.url());
+    });
     const speech = [];
     const titles = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -59,7 +63,10 @@ async function check(engine, mobile) {
         }; }
       };
     }, { data: forecast(0), at: hour(12) * 1000 });
-    let release, releaseTitle, failNext = false, nextDayBusy = false;
+    let release, releaseTitle, releaseMini, failNext = false, nextDayBusy = false;
+    const miniPrompt = 'Keep this reply running when I return to Chat.';
+    const miniReply = 'This reply was sent from mini chat.';
+    const miniResponse = new Promise(resolve => { releaseMini = resolve; });
     const bookings = [], ruleWrites = [];
     let ruleVersion = '2026-11-15T12:00:00Z';
     let rule = { enabled: false, duration_minutes: 15, earliest: 480, latest: 780, weather: 'any', daylight_only: false,
@@ -96,6 +103,10 @@ async function check(engine, mobile) {
           ]);
           return route.fulfill({ headers: { 'x-fixture-stream': '1' }, body: partial + '\n#fixture-break\n' + done });
         }
+        if (sends.at(-1).messages.at(-1).content === miniPrompt) {
+          await miniResponse;
+          return route.fulfill({ json: { text: miniReply, actions: [] } });
+        }
         if (failNext) {
           failNext = false;
           return route.fulfill({ status: 503, json: { detail: 'Try again in a moment.' } });
@@ -110,6 +121,7 @@ async function check(engine, mobile) {
         } });
       }
       if (url.pathname.startsWith('/api/')) {
+        if (url.pathname === '/api/pool') return route.fulfill({ json: { tasks: [], edges: [] } });
         if (url.pathname === '/api/changes') return route.fulfill({ json: { records: '1', definitions: '1', pool: '1' } });
         if (url.pathname === '/api/calendar/events') {
           if (route.request().method() === 'POST') {
@@ -144,6 +156,12 @@ async function check(engine, mobile) {
       return route.continue();
     });
 
+    await page.goto(base + '/?view=day&day=2026-11-16');
+    await page.getByRole('heading', { name: 'Space', exact: true }).waitFor();
+    assert.deepEqual(chatScripts, [], 'Space does not load the React Chat bundle');
+    await page.goto(base + '/calendar');
+    await page.getByRole('heading', { name: 'Calendar', exact: true }).waitFor();
+    assert.deepEqual(chatScripts, [], 'Calendar does not load the React Chat bundle');
     await page.goto(base + '/chat');
     const composer = page.getByRole('textbox', { name: 'Message' });
     const send = page.getByRole('button', { name: 'Send', exact: true });
@@ -155,6 +173,7 @@ async function check(engine, mobile) {
       if (process.env.STELLAR_CHAT_SHOTS) await page.screenshot({ path: process.env.STELLAR_CHAT_SHOTS + '/' + state + '-' + engine + '.png' });
     };
     await state('landing');
+    assert.equal(chatScripts.length, 1, 'Opening Chat loads the React bundle');
     await page.locator('.stellar-weather-backdrop .is-current').waitFor();
     await greeting.waitFor();
     assert.match(await modelLabel.getAttribute('aria-label'), /Auto, Adaptive effort/);
@@ -429,17 +448,43 @@ async function check(engine, mobile) {
     await slots.nth(1).getByRole('button', { name: /Add Run to Calendar/ }).click();
     await slots.nth(1).getByText('Added', { exact: true }).waitFor();
     assert.equal(bookings.length, 3);
+    await composer.fill('Keep this draft across Chat views');
     if (mobile) await page.locator('.nav-toggle').click();
     await page.locator('.sidenav a[href^="/calendar"]').click();
-    await page.waitForURL('**/calendar');
+    await page.waitForURL(url => url.pathname === '/calendar');
     await page.getByRole('button', { name: 'Open mini chat' }).click();
     const mini = page.frameLocator('iframe[title="Mini chat"]');
     await mini.getByText(reply).first().waitFor();
+    const miniComposer = mini.getByRole('textbox', { name: 'Message' });
+    assert.equal(await miniComposer.inputValue(), 'Keep this draft across Chat views');
+    await miniComposer.fill('Edited in mini chat');
     assert.match(await mini.locator('#chat-model-menu > summary').getAttribute('aria-label'), /GPT-5\.4, High/);
     await mini.locator('.chat-assistant').first().getByRole('button', { name: 'Read aloud' }).click();
     await page.getByRole('button', { name: 'Close mini chat' }).click();
     await page.getByRole('button', { name: 'Open mini chat' }).click();
     await mini.locator('.chat-assistant').first().getByRole('button', { name: 'Read aloud' }).waitFor();
+    assert.equal(await miniComposer.inputValue(), 'Edited in mini chat');
+    await page.getByRole('button', { name: 'Close mini chat' }).click();
+    if (mobile) await page.locator('.nav-toggle').click();
+    await page.locator('.sidenav a[href^="/chat"]').click();
+    await page.waitForURL('**/chat');
+    assert.equal(await composer.inputValue(), 'Edited in mini chat');
+    if (mobile) await page.locator('.nav-toggle').click();
+    await page.locator('.sidenav a[href^="/calendar"]').click();
+    await page.waitForURL(url => url.pathname === '/calendar');
+    await page.getByRole('button', { name: 'Open mini chat' }).click();
+    await snap('mini-chat');
+    await miniComposer.fill(miniPrompt);
+    await mini.getByRole('button', { name: 'Send', exact: true }).click();
+    await mini.getByText(miniPrompt, { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Close mini chat' }).click();
+    if (mobile) await page.locator('.nav-toggle').click();
+    await page.locator('.sidenav a[href^="/chat"]').click();
+    await page.waitForURL('**/chat');
+    await page.locator('.chat-live-reply').waitFor();
+    releaseMini();
+    await page.getByText(miniReply, { exact: true }).waitFor();
+    assert.equal(sends.filter(request => request.messages.at(-1).content === miniPrompt).length, 1);
     assert.deepEqual(errors, []);
     console.log(`${engine}: chat, planning rules, calendar booking and mini chat passed`);
   } finally {

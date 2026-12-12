@@ -65,6 +65,7 @@ def test_service_worker_is_revalidated_and_has_root_scope(client, monkeypatch):
     assert response.headers["content-type"].startswith("text/javascript")
     assert "/space-shell" in response.text and "/app-assets/ranges.js?v=10" in response.text
     assert "__BUILD__" not in response.text
+    assert "/app-assets/chat.js" not in response.text
     monkeypatch.setattr(server, "_sb", lambda: pytest.fail("The public shell must never fetch task data"))
     shell = client.get("/space-shell")
     assert shell.status_code == 200

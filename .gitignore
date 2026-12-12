@@ -43,3 +43,6 @@ token_rw.json
 data/
 .vercel
 .env*
+
+# Chat frontend build dependencies
+node_modules/

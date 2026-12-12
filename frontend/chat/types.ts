@@ -1,0 +1,121 @@
+import type MarkdownIt from 'markdown-it';
+
+export interface Selection { model: string; effort: string }
+export interface ChatBoot {
+  scope: string;
+  mini: boolean;
+  tz: string;
+  options: { models: Record<string, string>; efforts: Record<string, string>; defaults: Selection };
+}
+export type ReportState = 'done' | 'incomplete' | 'unreported' | 'unknown';
+export type Proposal = { id: string; result?: 'Applied' | 'Dismissed' } & (
+  | { kind: 'daily_task'; title: string; optional: boolean; starts_on?: string | null; deadline_minutes?: number | null }
+  | { kind: 'report'; title: string; day: string; state: ReportState; expected_state: ReportState }
+  | { kind: 'reserve'; title: string; series_id: number; starts_at: string; ends_at: string }
+  | { kind: 'weight'; day: string; lbs: number }
+  | { kind: 'wake'; day: string; time: string }
+);
+
+export interface PlanningRule {
+  enabled: boolean;
+  duration_minutes: number;
+  duration_seconds?: number | null;
+  earliest: number;
+  latest: number;
+  weather: 'any' | 'dry' | 'sunny';
+  daylight_only: boolean;
+  min_temperature_c: number;
+  max_temperature_c: number;
+  max_rain_percent: number;
+  max_wind_kph: number;
+  buffer_minutes: number;
+  icon?: string | null;
+}
+type Constraints = Pick<PlanningRule, 'earliest' | 'latest' | 'weather' | 'daylight_only'
+  | 'min_temperature_c' | 'max_temperature_c' | 'max_rain_percent' | 'max_wind_kph' | 'buffer_minutes'>;
+export interface PlanQuery {
+  task: string;
+  days: number;
+  duration_seconds?: number | null;
+  start?: string | null;
+  outdoor?: boolean;
+  location?: string | null;
+  constraints?: { [Key in keyof Constraints]?: Constraints[Key] | null } | null;
+}
+export interface RuleDraft {
+  seriesId: number;
+  title: string;
+  rule: PlanningRule;
+  changed: boolean;
+  enabling: boolean;
+  summary: string[];
+  updatedAt?: string | null;
+}
+export interface Slot {
+  day: string;
+  start: number;
+  end: number;
+  rain: number | null;
+  taskTitle: string;
+  taskSeriesId: number;
+}
+export interface SavedSlot extends Slot { id: string; saved?: boolean }
+export interface PlanResult {
+  text?: string;
+  slots: Slot[];
+  draft?: RuleDraft;
+  alreadySaved: string[];
+  provisional?: boolean;
+  href?: '/tasks' | '/calendar';
+}
+export interface Plan extends Omit<PlanResult, 'text' | 'slots' | 'alreadySaved'> {
+  query: PlanQuery;
+  slots: SavedSlot[];
+  rulesSaved?: boolean;
+}
+export type ToolStatus = 'running' | 'done' | 'failed';
+export type Activity = { id?: string; type: 'summary'; text: string }
+  | { id?: string; type: 'tool'; label: string; status: ToolStatus };
+export interface Message {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  actions?: Proposal[];
+  plan?: Plan;
+  route?: Selection;
+  activity?: Activity[];
+}
+export interface Thread {
+  id: string;
+  title: string;
+  titleGenerated?: boolean;
+  updated: number;
+  messages: Message[];
+}
+export interface ChatReply {
+  text: string;
+  actions?: Proposal[];
+  plan?: PlanQuery;
+  route?: Selection;
+}
+export type StreamUpdate = { type: 'text'; delta: string } | { type: 'reset' }
+  | { type: 'summary'; id: string; delta?: string; text?: string }
+  | { type: 'tool'; id: string; label: string; status: ToolStatus };
+export type StreamEvent = StreamUpdate | { type: 'done'; reply: ChatReply } | { type: 'error'; message: string };
+export interface LiveReply {
+  id: string;
+  content: string;
+  activity: Activity[];
+  finishing: boolean;
+}
+export interface SpeechState { id: string; playing: boolean }
+
+declare global {
+  interface Window {
+    markdownit?: typeof MarkdownIt;
+    webkitAudioContext?: typeof AudioContext;
+    stellarRecordsChanged?: () => void;
+    stellarPageActive?: () => boolean;
+    stellarChatSessions?: Map<string, import('./session').ChatSession>;
+  }
+}
