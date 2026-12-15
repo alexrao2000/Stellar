@@ -193,7 +193,4 @@
   window.addEventListener('stellar:sidebar', syncSidebar);
   new MutationObserver(syncSidebar).observe(root, { attributes: true, attributeFilter: ['style'] });
   document.addEventListener('visibilitychange', () => { if (current.frame) current.frame.contentWindow?.stellarSetActive?.(true); });
-  document.addEventListener('submit', event => {
-    if (event.target.matches('form.signout')) entries.forEach(entry => entry.frame?.remove());
-  });
 })();

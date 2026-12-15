@@ -93,6 +93,15 @@ body[data-space-theme=true] > .wrap #starter-options .btn { min-height: 44px; mi
   padding: 8px 10px; border: 1px solid var(--rule); border-radius: 8px;
   background: var(--surface-2); color: var(--ink); font: inherit;
 }
+.password-form { display: grid; gap: 12px; padding: 0 16px 16px; }
+.password-form input {
+  width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px;
+  border: 1px solid var(--rule); border-radius: 8px;
+  background: var(--surface-2); color: var(--ink); font: 1rem system-ui, sans-serif;
+}
+.password-form .btn { justify-self: start; min-height: 44px; }
+.password-status { margin: 0; color: var(--ink-muted); font-size: .82rem; overflow-wrap: anywhere; }
+.password-status:empty { display: none; }
 html body .task-rename-dialog { max-width: 440px; }
 .task-rename-dialog .cal-setting-actions { justify-content: flex-end; }
 .task-rename-dialog textarea { resize: vertical; line-height: 1.45; }
@@ -139,6 +148,22 @@ html body .task-rename-dialog { max-width: 440px; }
       </details>
     </section>
     <div class="settings-other">
+      <details class="card settings-disclosure" id="account-settings" hidden>
+        <summary>Change Password</summary>
+        <form class="password-form" id="password-form" action="/api/account/password" method="post">
+          <label class="cal-setting-field">Current Password
+            <input type="password" name="current_password" autocomplete="current-password" required>
+          </label>
+          <label class="cal-setting-field">New Password
+            <input type="password" name="new_password" autocomplete="new-password" minlength="8" required>
+          </label>
+          <label class="cal-setting-field">Confirm New Password
+            <input type="password" name="confirm_password" autocomplete="new-password" minlength="8" required>
+          </label>
+          <button type="submit" class="btn primary">Save Password</button>
+          <p class="password-status" role="status"></p>
+        </form>
+      </details>
       <details class="card settings-disclosure">
         <summary>Edit dates and archived tasks</summary>
         <div class="bar">
@@ -232,6 +257,43 @@ html body .task-rename-dialog { max-width: 440px; }
         if (!res.ok) throw new Error(j.detail || ('HTTP ' + res.status));
         return j;
       });
+    });
+  }
+  if (BOOT.account_enabled) {
+    const account = document.getElementById('account-settings');
+    const form = document.getElementById('password-form');
+    const status = form.querySelector('.password-status');
+    const save = form.querySelector('button[type="submit"]');
+    account.hidden = false;
+    form.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      if (save.disabled) return;
+      const fields = form.elements;
+      if (fields.new_password.value !== fields.confirm_password.value) {
+        status.textContent = 'The new passwords don’t match.';
+        fields.confirm_password.focus();
+        return;
+      }
+      save.disabled = true;
+      status.textContent = 'Saving password…';
+      try {
+        await api('POST', form.action, {
+          current_password: fields.current_password.value,
+          new_password: fields.new_password.value,
+        });
+        form.reset();
+        status.textContent = 'Password changed.';
+      } catch (error) {
+        status.textContent = error.message || 'Could not change your password. Try again.';
+      } finally {
+        save.disabled = false;
+      }
+    });
+    account.addEventListener('toggle', function () {
+      if (!account.open && !save.disabled) {
+        form.reset();
+        status.textContent = '';
+      }
     });
   }
   /* Every change can add or end a version, so the page simply reloads with the

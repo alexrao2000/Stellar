@@ -6,6 +6,8 @@
 .sidenav .nav-icon { display: block; width: 20px; height: 20px; flex: 0 0 20px; }
 .sidenav a, .sidenav .signout button, .sidenav .install-button { gap: 10px; }
 .sidenav .signout button, .sidenav .install-button { display: flex; align-items: center; }
+.sidenav .signout-status { margin: 4px 0 0; color: var(--ink-muted); font-size: 12px; overflow-wrap: anywhere; }
+.sidenav .signout-status:empty { margin: 0; }
 .sidenav .install-button { justify-content: center; }
 .sidebar-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 2px 16px; }
 .sidenav .sidebar-header .brand { min-width: 0; padding: 4px 0; gap: 8px; font-size: 11px; letter-spacing: .12em; }

@@ -31,7 +31,7 @@ from typing import Annotated, Literal
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr, ValidationError
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from .config import load_config
@@ -204,9 +204,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return response
 
         request.state.auth_user = user
+        request.state.auth_session = renewed
         response = await call_next(request)
-        if renewed:
-            _set_session_cookies(response, renewed, config)
+        if session := request.state.auth_session:
+            _set_session_cookies(response, session, config)
         return response
 
 
@@ -255,9 +256,42 @@ def auth_logout(request: Request) -> Response:
     config = load_config()
     if config.auth_enabled and not _same_origin(request):
         raise HTTPException(403, "Cross-origin sign-out refused")
-    response = RedirectResponse("/login", status_code=303)
+    headers = {"Cache-Control": "no-store"}
+    if request.headers.get("accept") == "application/json":
+        response = Response(status_code=204, headers=headers)
+    else:
+        response = RedirectResponse("/login", status_code=303, headers=headers)
     _clear_session_cookies(response, config)
     return response
+
+
+class PasswordChange(BaseModel):
+    current_password: SecretStr
+    new_password: SecretStr
+
+
+@app.post("/api/account/password", status_code=204, include_in_schema=False)
+async def change_password(request: Request) -> Response:
+    config = load_config()
+    if not config.auth_enabled:
+        raise HTTPException(404, "Account settings are unavailable")
+    try:
+        body = PasswordChange.model_validate_json(await request.body())
+    except ValidationError:
+        raise HTTPException(400, "Enter your current and new passwords.") from None
+    current = body.current_password.get_secret_value()
+    new = body.new_password.get_secret_value()
+    if not current or len(new) < 8:
+        raise HTTPException(400, "Enter your current password and a new password of at least 8 characters.")
+    if current == new:
+        raise HTTPException(400, "Choose a password different from your current password.")
+    try:
+        request.state.auth_session = await web_auth.change_password(
+            config.supabase_url, config.supabase_anon_key, request.state.auth_user, current, new
+        )
+    except AuthError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 @app.on_event("startup")
@@ -592,7 +626,8 @@ def _nav(active: str) -> str:
     if load_config().auth_enabled:
         signout = (
             '<form class="signout" action="/auth/logout" method="post">'
-            '<button type="submit" aria-label="Sign out" title="Sign out">' + _nav_icon("signout") + '<span class="nav-label">Sign out</span></button></form>'
+            '<button type="submit" aria-label="Sign out" title="Sign out">' + _nav_icon("signout") + '<span class="nav-label">Sign out</span></button>'
+            '<p class="signout-status" role="status"></p></form>'
         )
     install = INSTALL_BUTTON.replace('>Install app</button>', '>' + _nav_icon("install") + '<span class="nav-label">Install app</span></button>')
     return (
@@ -2101,6 +2136,7 @@ def _calendar_versions() -> dict:
 @app.get("/tasks", response_class=HTMLResponse)
 def page_tasks(tab_frame: bool = False) -> str:
     return _render("tasks.html", {**_task_settings(), "starters": STARTER_TASKS,
+                                 "account_enabled": load_config().auth_enabled,
                                  "tab_frame": tab_frame}, active="/tasks")
 
 

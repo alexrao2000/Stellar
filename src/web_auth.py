@@ -99,6 +99,46 @@ class SupabaseWebAuth:
         )
         return self._session(raw)
 
+    async def change_password(
+        self, url: str, key: str, user: AuthUser, current: str, new: str
+    ) -> AuthSession:
+        # A fresh password sign-in verifies the current password and works
+        # with Supabase projects that require a recent sign-in for updates.
+        try:
+            session = await self.sign_in(url, key, user.email, current)
+        except AuthError as exc:
+            if exc.status == 401:
+                raise AuthError("Could not verify your current password.", 400) from exc
+            raise
+        if session.user.id != user.id:
+            raise AuthError("Could not verify your account.", 403)
+        try:
+            async with httpx.AsyncClient(timeout=12) as client:
+                response = await client.put(
+                    f"{url.rstrip('/')}/auth/v1/user",
+                    headers=self._headers(key, session.access_token),
+                    json={"current_password": current, "password": new},
+                )
+        except httpx.HTTPError as exc:
+            raise AuthError("Authentication service is unavailable", 503) from exc
+        if response.is_success:
+            return session
+        if response.status_code >= 500:
+            raise AuthError("Authentication service is unavailable", 503)
+        if response.status_code == 429:
+            raise AuthError("Too many attempts. Try again in a few minutes.", 429)
+        try:
+            body = response.json()
+            code = body.get("error_code") or body.get("code")
+        except (ValueError, AttributeError):
+            code = None
+        message = {
+            "weak_password": "Choose a stronger password with more characters and a mix of letters, numbers, and symbols.",
+            "same_password": "Choose a password different from your current password.",
+            "current_password_mismatch": "Your current password is incorrect.",
+        }.get(code, "Could not change your password. Try again.")
+        raise AuthError(message, 400)
+
     async def refresh(self, url: str, key: str, refresh_token: str) -> AuthSession:
         # Refresh tokens rotate. Coalesce requests that arrive together so one
         # browser burst cannot try to spend the same token more than once.

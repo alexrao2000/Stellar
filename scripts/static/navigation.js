@@ -15,8 +15,28 @@
       }
     } catch {}
   };
-  document.addEventListener('submit', event => {
-    if (event.target.matches('form.signout')) window.stellarClearTaskCache();
+  document.addEventListener('submit', async event => {
+    const form = event.target;
+    if (!form.matches('form.signout')) return;
+    event.preventDefault();
+    const button = form.querySelector('button[type="submit"]');
+    if (button.disabled) return;
+    const status = form.querySelector('.signout-status');
+    button.disabled = true;
+    if (status) status.textContent = '';
+    try {
+      // Fetch keeps the Origin header when the browser hides referrers.
+      const response = await fetch(form.action, {
+        method: 'POST', headers: { Accept: 'application/json' }, redirect: 'error',
+      });
+      if (response.status !== 204) throw new Error('Sign-out failed');
+    } catch {
+      if (status) status.textContent = 'Sign out failed. Try again.';
+      button.disabled = false;
+      return;
+    }
+    window.stellarClearTaskCache();
+    location.replace('/login');
   }, true);
   if (location.pathname === '/login') window.stellarClearTaskCache();
   const allowed = new Set(['/', '/today', '/calendar', '/chat', '/metrics', '/data', '/pool', '/tasks', '/docs', '/weight', '/wake', '/consistency']);

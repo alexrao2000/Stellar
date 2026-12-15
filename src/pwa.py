@@ -83,8 +83,8 @@ HEAD = """<meta charset="utf-8">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/favicon.svg?v=stellar-1" type="image/svg+xml">
 <link rel="apple-touch-icon" sizes="180x180" href="/app-assets/stellar-apple-touch-icon.png?v=2">
-<script src="/app-assets/navigation.js?v=8"></script>
-<script src="/app-assets/sections.js?v=8"></script>
+<script src="/app-assets/navigation.js?v=9"></script>
+<script src="/app-assets/sections.js?v=9"></script>
 <link rel="stylesheet" href="/app-assets/sections.css?v=4">
 <script src="/app-assets/sync.js?v=6"></script>
 <script src="/app-assets/reports.js?v=10"></script>
@@ -92,7 +92,7 @@ HEAD = """<meta charset="utf-8">
 <link rel="stylesheet" href="/app-assets/app.css?v=9">
 <link rel="stylesheet" href="/app-assets/stellar.css?v=4">
 <link rel="stylesheet" href="/app-assets/workspace.css?v=10">
-<link rel="stylesheet" href="/app-assets/navigation.css?v=8">
+<link rel="stylesheet" href="/app-assets/navigation.css?v=9">
 <link rel="stylesheet" href="/app-assets/space-theme.css?v=2">
 <script src="/app-assets/workspace.js?v=15" defer></script>
 <script src="/app-assets/app.js?v=13" defer></script>
