@@ -18,7 +18,7 @@
     return weatherBackground;
   };
   function syncWeatherBackground() {
-    if (window !== top) return;
+    if (window !== top || location.pathname === '/login') return;
     let enabled = false;
     try { enabled = localStorage.getItem('stellar:weather:theme') === 'true'; } catch {}
     if (enabled || weatherBackground) window.stellarLoadWeatherBackground().then(background => background?.sync());
