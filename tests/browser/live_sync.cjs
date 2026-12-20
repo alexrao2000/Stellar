@@ -42,6 +42,7 @@ const base = process.env.STELLAR_TEST_URL || 'http://127.0.0.1:8000';
       } else if (url.pathname === '/api/pool') data = { tasks: [{ id: '1', title: 'Shared star', x: .6, y: .4, status: resolved ? 'resolved' : 'open', resolved_at: resolved ? day + 'T12:00:00Z' : null, notes }], edges: [] };
       else if (url.pathname === '/api/task_history') { if (!url.searchParams.has('fresh')) staleReads++; data = rows(day); }
       else if (url.pathname === '/api/metrics') data = { revision: String(versions.records), modules: [{ id: 'overview', label: 'Overview', kind: 'overview' }, { id: 'task-remote', label: 'Remote task', kind: 'task', titles: ['Remote task'] }] };
+      else if (url.pathname === '/api/metrics/annotations') data = { annotations: [] };
       else if (url.pathname === '/api/consistency') data = rows(day);
       else if (url.pathname === '/api/task_settings') {
         data = await (await route.fetch()).json();

@@ -5,6 +5,8 @@
    The first visible Space read can finish session renewal before polling. */
 (() => {
   const scopes = ['records', 'definitions', 'pool'];
+  const pollInterval = 2500;
+  const maxBackoff = 30000;
   let root;
   try { root = top === window ? null : top.StellarSync; } catch {}
   if (top !== window) {
@@ -16,7 +18,7 @@
     };
   } else {
     const entries = new Set();
-    let versions = null, etag = '', timer, retryTimer, busy = false, again = false, delay = 10000, stopped = false;
+    let versions = null, etag = '', timer, retryTimer, busy = false, again = false, delay = pollInterval, stopped = false;
     let initialRead = null;
     const visible = owner => {
       try { return !owner.document.hidden && owner.stellarPageActive?.() !== false &&
@@ -30,10 +32,15 @@
         if (entry.busy || !dirty(entry) || !visible(entry.owner)) return;
         const observed = { ...versions };
         entry.busy = true;
-        Promise.resolve().then(() => entry.refresh(observed)).then(applied => {
-          if (applied === true) entry.domains.forEach(scope => { entry.seen[scope] = observed[scope]; });
-          return applied;
-        }).catch(() => false).finally(() => { entry.busy = false; });
+        let applied = false;
+        Promise.resolve().then(() => entry.refresh(observed)).then(result => {
+          applied = result === true;
+          if (applied) entry.domains.forEach(scope => { entry.seen[scope] = observed[scope]; });
+        }).catch(() => {}).finally(() => {
+          entry.busy = false;
+          // A newer revision may have arrived while this refresh was in flight.
+          if (applied && dirty(entry)) pump();
+        });
       });
     };
     const retry = () => { clearTimeout(retryTimer); retryTimer = setTimeout(pump, 250); };
@@ -54,8 +61,8 @@
           versions = Object.fromEntries(scopes.map(scope => [scope, String(data[scope])]));
           etag = response.headers.get('ETag') || '';
         }
-        delay = 10000; pump();
-      } catch { delay = Math.min(120000, delay * 2); }
+        delay = pollInterval; pump();
+      } catch { delay = Math.min(maxBackoff, delay * 2); }
       finally {
         clearTimeout(timeout); busy = false;
         if (!stopped && !document.hidden) { timer = setTimeout(check, again ? 0 : delay); again = false; }
@@ -83,7 +90,7 @@
     };
     window.StellarSync = { get managed() { return versions !== null; }, get revisions() { return versions; }, _register: register, startAfter,
       subscribe(domains, refresh) { return register(window, domains, refresh); }, check, retry };
-    const wake = () => { delay = 10000; check(); retry(); };
+    const wake = () => { delay = pollInterval; check(); retry(); };
     window.addEventListener('focus', wake);
     window.addEventListener('online', wake);
     window.addEventListener('stellar:section', wake);
