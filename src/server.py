@@ -19,13 +19,15 @@ Run:  make dev        (or: uvicorn src.server:app --reload --port 8000)
 from __future__ import annotations
 
 import logging
+import base64
 import json
 import os
 import re
+import secrets
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -759,6 +761,40 @@ def api_changes(request: Request) -> Response:
     etag = '"' + sha256(body.encode()).hexdigest() + '"'
     headers = {"Cache-Control": "no-store", "ETag": etag, "Vary": "Cookie"}
     return Response(status_code=304, headers=headers) if request.headers.get("if-none-match") == etag else Response(body, media_type="application/json", headers=headers)
+
+
+def _realtime_publishable_key(key: str) -> bool:
+    if key.startswith("sb_publishable_"):
+        return True
+    try:
+        claims = key.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))
+        return claims.get("role") == "anon"
+    except (IndexError, ValueError, TypeError, AttributeError):
+        return False
+
+
+@app.post("/api/changes/ticket")
+def api_realtime_ticket(request: Request, response: Response) -> dict:
+    config = load_config()
+    user = getattr(request.state, "auth_user", None)
+    key = config.supabase_anon_key
+    provider = urlsplit(config.supabase_url)
+    if not user or not _realtime_publishable_key(key) or provider.scheme not in {"http", "https"}:
+        raise HTTPException(503, "Realtime sync unavailable")
+    topic = "stellar-sync:" + secrets.token_urlsafe(32)
+    lifetime = 15 * 60
+    try:
+        _sb().rpc("stellar_issue_realtime_ticket", {"p_topic": topic, "p_owner": user.id})
+    except PostgrestError:
+        raise HTTPException(503, "Realtime sync unavailable") from None
+    endpoint = urlunsplit((
+        "wss" if provider.scheme == "https" else "ws", provider.netloc,
+        provider.path.rstrip("/") + "/realtime/v1/websocket",
+        urlencode({"apikey": key, "vsn": "1.0.0"}), "",
+    ))
+    response.headers.update({"Cache-Control": "no-store", "Vary": "Cookie"})
+    return {"url": endpoint, "topic": topic, "expires_in": lifetime}
 
 
 @app.get("/api/task_history")

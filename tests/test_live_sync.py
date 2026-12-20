@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 from src import server
+from src.web_auth import AuthUser, web_auth
 
 
 def test_revision_etag_is_fresh_and_preserves_bigints(monkeypatch):
@@ -117,4 +118,42 @@ def test_sync_endpoints_require_a_session(monkeypatch):
     monkeypatch.setattr(server, "_sb", lambda: pytest.fail("Unauthenticated database read"))
     client = TestClient(server.app, follow_redirects=False)
     assert client.get('/api/changes').status_code == 401
+    assert client.post('/api/changes/ticket', headers={'Origin': 'http://testserver'}).status_code == 401
     assert client.get('/api/task_settings').status_code == 401
+
+
+def test_realtime_ticket_requires_auth_and_only_returns_publishable_key(monkeypatch):
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_ALLOWED_EMAIL", "test@example.com")
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_fixture")
+    monkeypatch.setenv("SUPABASE_SECRET_KEY", "sb_secret_fixture")
+
+    async def verify(*args):
+        return AuthUser("00000000-0000-0000-0000-000000000001", "test@example.com")
+
+    monkeypatch.setattr(web_auth, "verify", verify)
+    inserted = []
+
+    class Query:
+        def rpc(self, name, values):
+            assert name == "stellar_issue_realtime_ticket"
+            inserted.append(values)
+            return SimpleNamespace(data=[])
+
+    monkeypatch.setattr(server, "_sb", Query)
+    client = TestClient(server.app)
+    client.cookies.set(server.ACCESS_COOKIE, "fixture-session")
+    assert client.post("/api/changes/ticket", headers={"Origin": "https://other.example"}).status_code == 403
+    response = client.post("/api/changes/ticket", headers={"Origin": "http://testserver"})
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    data = response.json()
+    assert data["url"] == "wss://example.supabase.co/realtime/v1/websocket?apikey=sb_publishable_fixture&vsn=1.0.0"
+    assert len(inserted) == 1 and inserted[0]["p_topic"] == data["topic"]
+    assert inserted[0]["p_owner"] == "00000000-0000-0000-0000-000000000001"
+    assert "sb_secret_fixture" not in response.text and "fixture-session" not in response.text
+    assert data["expires_in"] == 900
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_secret_fixture")
+    assert client.post("/api/changes/ticket", headers={"Origin": "http://testserver"}).status_code == 503
+    assert len(inserted) == 1
