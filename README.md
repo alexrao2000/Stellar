@@ -9,10 +9,11 @@ Captured in Stellar with sample tasks, calendar events, measurements, and foreca
 
 ### Space
 
-A daily check-in alongside four stars in Constellations. An arrow shows that
-planning the bike ride depends on fixing the bike.
+Compare three days of task outcomes and measurements against a weather-driven
+dusk sky. Constellations shows a protostar, main-sequence star, red supergiant,
+supernova, and black hole, along with a task waiting on its prerequisite.
 
-![Space showing a daily check-in and four Constellation stars](docs/screenshots/space-desktop.png)
+![Space in the three-day view with a cloudy dusk background, stars at five lifecycle stages, and a dependency arrow](docs/screenshots/space-desktop.png)
 
 ### Chat and Calendar
 
