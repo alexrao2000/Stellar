@@ -99,7 +99,7 @@ async function check(engine, mobile) {
           const done = encode([
             { type: 'tool', id: 't1', label: 'Check calendar availability', status: 'done' },
             { type: 'text', delta: formattedReply.slice('There’s room for a walk'.length) },
-            { type: 'done', reply: { text: formattedReply, actions: [], route: { model: 'gpt-6-luna', effort: 'low' } } },
+            { type: 'done', reply: { text: formattedReply, actions: [], calendar_changed: true, route: { model: 'gpt-6-luna', effort: 'low' } } },
           ]);
           return route.fulfill({ headers: { 'x-fixture-stream': '1' }, body: partial + '\n#fixture-break\n' + done });
         }
@@ -223,6 +223,7 @@ async function check(engine, mobile) {
     await page.getByText(reply).waitFor();
     const assistant = page.locator('.chat-assistant:not(.chat-live-reply)').first();
     await assistant.waitFor();
+    assert.match(await page.evaluate(() => localStorage.getItem('stellar:calendar:changed') || ''), /:chat$/);
     assert.deepEqual(await page.evaluate(() => [window.liveReplyNode.isConnected,
       window.liveReplyNode === document.querySelector('.chat-assistant'),
       window.userMessageNode === document.querySelector('.chat-user')]), [true, true, true]);

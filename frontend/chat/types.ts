@@ -97,6 +97,7 @@ export interface ChatReply {
   actions?: Proposal[];
   plan?: PlanQuery;
   route?: Selection;
+  calendar_changed?: boolean;
 }
 export type StreamUpdate = { type: 'text'; delta: string } | { type: 'reset' }
   | { type: 'summary'; id: string; delta?: string; text?: string }
