@@ -311,6 +311,7 @@ export class ChatSession {
       const data = await requestReply({ messages, ...this.selection, ...readPlace() }, stream.controller.signal,
         event => this.streamUpdate(id, stream, event));
       if (this.signedOut) return;
+      if (data.calendar_changed) saved('stellar:calendar:changed', Date.now() + ':chat');
       let plan: Plan | undefined;
       let content = data.text;
       if (data.plan) {
