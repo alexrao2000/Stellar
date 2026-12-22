@@ -62,7 +62,7 @@ export async function write<T = unknown>(url: string, body: object, method = 'PO
 }
 
 export async function planTask(query: PlanQuery, tz: string, slots: SavedSlot[] = []): Promise<PlanResult> {
-  const planner = await import('/app-assets/chat-planner.js?v=3');
+  const planner = await import('/app-assets/chat-planner.js?v=4');
   return planner.planTask(query, tz, slots);
 }
 
@@ -95,6 +95,19 @@ export function writeProposal(action: Proposal) {
     case 'task_edit':
     case 'task_stop':
     case 'task_resume':
+    case 'star_move':
+    case 'star_remove':
+    case 'task_order':
+    case 'completion_time':
+    case 'starter_task':
+    case 'task_lifecycle':
+    case 'calendar_create':
+    case 'calendar_edit':
+    case 'calendar_remove':
+    case 'metric_note_create':
+    case 'metric_note_edit':
+    case 'metric_note_remove':
+    case 'planning_edit':
       return write('/api/chat/manage', action);
     default:
       throw new Error('This change is unavailable.');

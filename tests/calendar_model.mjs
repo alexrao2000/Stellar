@@ -144,3 +144,34 @@ test('overnight task windows stay continuous and honor the reporting deadline', 
   assert(plan.slots.length);
   assert(plan.slots.every(slot => slot.start >= hour(22) && slot.end <= hour(24.5)));
 });
+
+test('event weather uses preceding-hour precipitation and splits at the actual change', async () => {
+  const { forecastSlices, weatherSummary, timelineWeather } = await import('../scripts/static/calendar-weather.js');
+  const data = readForecast(forecast());
+  const slices = forecastSlices(data, hour(9.5), hour(10.5));
+  assert.deepEqual(slices.map(slice => [slice.kind, slice.end - slice.start]), [['rain', 1800], ['partly', 1800]]);
+  const summary = weatherSummary(slices, hour(9.5), hour(10.5));
+  assert.match(summary.description, /Rain.*Partly Cloudy/);
+  assert.match(summary.gradient, /50.00%/);
+  assert.equal(timelineWeather(data, today, options.timeZone).some(band => band.kind === 'rain'), true);
+  assert.equal(forecastSlices(data, hour(-2), hour(-1)).length, 0);
+});
+
+test('an all-task agenda combines indoor and outdoor tasks without collisions', async () => {
+  const { taskAgendaSuggestions, windowWeather } = await import('../scripts/static/calendar-model.js');
+  const rule = { enabled: true, duration_minutes: 10, earliest: 540, latest: 720,
+    weather: 'dry', daylight_only: true, max_rain_percent: 30, max_wind_kph: 40,
+    min_temperature_c: 2, max_temperature_c: 30, buffer_minutes: 5 };
+  const data = readForecast(forecast());
+  const [plan] = taskAgendaSuggestions(data, {
+    tasks: [{ series_id: 1, title: 'Run', titles: ['Run'], starts_on: today, rule },
+      { series_id: 2, title: 'Read', titles: ['Read'], starts_on: today, rule: { ...rule, weather: 'any', daylight_only: false } }],
+    days: [today], events: [event(hour(9), hour(9.5))],
+    records: { [today]: [{ title: 'Run', is_completed: false }, { title: 'Read', is_completed: false }] },
+    timeZone: options.timeZone, now: hour(8),
+  });
+  assert.equal(plan.slots.length, 2);
+  assert(!overlaps(plan.slots[0], plan.slots[1]));
+  assert.equal(windowWeather(data, hour(9), hour(9.5), rule).suitable, false);
+  assert.equal(windowWeather(data, hour(10), hour(10.1), rule).suitable, true);
+});

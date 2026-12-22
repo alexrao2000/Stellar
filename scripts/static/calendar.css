@@ -159,15 +159,18 @@ html body .cal-dialog { --cal-muted: #a5afc8; width: min(460px,calc(100% - 24px)
 .cal-event[data-source] { border-style: solid; }
 @media(max-width: 760px) { .cal-heading { align-items: flex-start; flex-wrap: wrap; } .cal-setting-actions { justify-content: flex-end; } .cal-weather-actions { width: 100%; } .cal-task-picker { flex: 1; min-width: 0; } .cal-task-picker select { max-width: 100%; } }
 
-.cal-task-picker { display: block; min-width: 0; }
-body[data-page=calendar] #cal-plan-task {
-  appearance: none;
-  padding-inline: 12px 36px;
-  text-overflow: ellipsis;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23c7d2e8' stroke-width='1.5'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
+.cal-task-picker {
+  position: relative; display: block; min-width: 0; width: 196px; max-width: 100%;
 }
+body[data-page=calendar] #cal-plan-task {
+  appearance: none; width: 100%; max-width: 100%;
+  padding-inline: 12px 36px; text-overflow: clip; background-image: none;
+}
+.cal-picker-chevron {
+  position: absolute; inset-inline-end: 12px; top: 50%; transform: translateY(-50%);
+  width: 16px; height: 16px; color: #c7d2e8; pointer-events: none;
+}
+@media(max-width:760px) { .cal-task-picker { width: auto; } }
 
 .cal-duration { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: 12px; }
 #cal-event-time:has(.cal-duration) { grid-template-columns: minmax(0, 1fr); }
@@ -239,3 +242,113 @@ body[data-page=calendar] #cal-plan-task {
 .task-icon svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .task-icon .task-icon-glint { fill: #fff0c3; stroke: none; }
 .task-icon sup { position: absolute; inset: -3px -4px auto auto; padding: 0 2px; border-radius: 3px; font: 700 7px/9px system-ui; background: #242741; }
+
+/* Hourly weather is a quiet layer under the events; colored edges on event
+   cards use the same time-weighted forecast, so mixed conditions remain visible. */
+.cal-weather-toggle {
+  padding: 5px 10px;
+  border: 1px solid #c8d5f750;
+  border-radius: 999px;
+  background: transparent;
+  color: #c9d3ec;
+  font-size: 11px !important;
+  white-space: nowrap;
+}
+.cal-weather-toggle[aria-pressed=true] {
+  background: #c6d9ff20;
+  color: #f0f4ff;
+  border-color: #c8d5f78c;
+}
+.cal-weather-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 15px;
+  min-height: 26px;
+  padding: 0 3px 10px;
+  color: #a5afc8;
+  font-size: 11px;
+}
+.cal-weather-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  color: #dbe3f5;
+}
+.cal-weather-key::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: var(--weather-color);
+  border-radius: 3px;
+}
+.cal-weather-source { margin-inline-start: auto; }
+.cal-weather-bands {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.cal-weather-band {
+  position: absolute;
+  inset-inline: 0;
+  background: linear-gradient(90deg, color-mix(in srgb,var(--weather-color) 24%,transparent),
+    color-mix(in srgb,var(--weather-color) 10%,transparent));
+  border-block-start: 1px solid color-mix(in srgb,var(--weather-color) 28%,transparent);
+}
+.cal-weather-band-label {
+  position: absolute;
+  inset: 6px 7px auto auto;
+  color: var(--weather-color);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cal-event[data-weather]:not(.is-callout) {
+  background-image: var(--cal-weather-accent), var(--cal-weather-wash);
+  background-size: 4px 100%, 100% 100%;
+  background-position: right, center;
+  background-repeat: no-repeat;
+  padding-inline-end: 10px;
+}
+.cal-event-weather {
+  opacity: .9;
+  font-variant-numeric: tabular-nums;
+}
+.cal-event.is-compact .cal-event-weather { display: none; }
+.cal-event.is-suggestion:not(.is-callout) .cal-event-weather { display: none; }
+.cal-event.is-callout[data-weather] {
+  background-image: var(--cal-weather-accent);
+  background-size: 2px 100%;
+  background-position: right;
+  background-repeat: no-repeat;
+}
+@media(max-width:760px) {
+  .cal-weather-legend { gap: 5px 10px; font-size: 10px; }
+  .cal-weather-source { margin-inline-start: 0; }
+}
+
+@media(max-width:760px) {
+  .cal-toolbar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 7px; }
+  .cal-toolbar h2 { grid-column: 1; grid-row: 1; width: auto; order: 0; }
+  .cal-view { grid-column: 2; grid-row: 1; }
+  .cal-date-controls { grid-column: 1 / -1; grid-row: 2; }
+  .cal-meta { gap: 4px 10px; }
+  .cal-meta #cal-timezone { display: none; }
+  .cal-meta .cal-link { margin-inline-start: auto; }
+  .cal-weather-toggle { min-height: 32px !important; }
+  .cal-weather-legend { padding-bottom: 7px; }
+  .cal-weather-source { display: none; }
+}
+.cal-event.is-weather-risk {
+  border-color: #e4c18a;
+  box-shadow: inset 0 0 0 1px #e4c18a60;
+}
+.cal-event.is-replacement { border-color: #e4c18abb; color: #f4e2be; }
+@media(max-width:760px) {
+  .cal-weather-strip { grid-template-columns: minmax(0,1fr); gap: 9px; }
+  .cal-weather-copy strong { white-space: nowrap; }
+  .cal-weather-actions { grid-column: 1; }
+}

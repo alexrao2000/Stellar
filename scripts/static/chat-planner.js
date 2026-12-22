@@ -1,6 +1,6 @@
 /* Chat uses the same slot calculations as Calendar and reads only through Stellar.
    A plan can name its own place; otherwise it uses the weather city saved in Calendar. */
-import { shiftDay, taskSuggestions, durationLabel, taskDurationSeconds } from './calendar-model.js?v=5';
+import { shiftDay, taskSuggestions, taskAgendaSuggestions, addReplacementSuggestions, durationLabel, taskDurationSeconds } from './calendar-model.js?v=6';
 import { dayKeyFor, readForecast } from './weather-model.js?v=4';
 import { requestWeatherForecast } from './weather-background.js?v=2';
 
@@ -58,6 +58,8 @@ export async function planTask(query, timeZone, checking = []) {
   const days = Array.from({ length: query.days }, (_, i) => shiftDay(start, i)).filter(day => day >= today);
   const span = { start: days[0], end };
   const eventSpan = { start: shiftDay(span.start, -1), end: shiftDay(end, 1) };
+  if (query.replacement_day && query.replacement_day < eventSpan.start) eventSpan.start = query.replacement_day;
+  if (query.replacement_day && query.replacement_day > eventSpan.end) eventSpan.end = query.replacement_day;
   let city = weatherCity();
   if (query.location) {
     const { results = [] } = await read('/api/weather/cities', { name: query.location });
@@ -69,12 +71,37 @@ export async function planTask(query, timeZone, checking = []) {
     read('/api/calendar/task-planning'), read('/api/range', span), read('/api/calendar/events', eventSpan),
     read('/api/calendar/external-events', eventSpan).catch(() => ({ events: [], complete: false })),
   ]);
-  alreadySaved = checking.filter(slot => local.events.some(event => event.id === slot.id &&
+  const combined = [...local.events, ...external.events];
+  alreadySaved = checking.filter(slot => combined.some(event => event.id === (slot.replacement?.event_id || slot.id) &&
     event.kind === 'task' && String(event.task_series_id) === String(slot.taskSeriesId) &&
     Date.parse(event.starts_at) === slot.start * 1000 && Date.parse(event.ends_at) === slot.end * 1000)).map(slot => slot.id);
   if (checking.length && alreadySaved.length === checking.length) return { alreadySaved, slots: [] };
+  if (query.all_tasks || query.tasks?.length) {
+    let forecast = null;
+    if (city) {
+      try { forecast = readForecast(await requestWeatherForecast(city)); } catch {}
+    }
+    const selected = query.tasks?.length ? query.tasks.map(name => findTask(planning.tasks, name)) : planning.tasks;
+    if (selected.some(task => !task)) return empty('One or more named tasks could not be matched. Check the names in Settings.', '/tasks');
+    const tasks = [...new Map(selected.map(task => [task.series_id, task])).values()];
+    const input = { tasks: query.tasks?.length ? tasks.map(task => ({ ...task, rule: { ...task.rule, enabled: true } })) : tasks,
+      days, events: combined, records: records.days, timeZone, now };
+    const plans = taskAgendaSuggestions(forecast, input);
+    addReplacementSuggestions(forecast, { ...input, plans, onePerEvent: true });
+    const slots = plans.flatMap(plan => plan.slots);
+    const missed = plans.flatMap(plan => plan.missed || []);
+    return { text: slots.length + ' compatible task times' + (missed.length ? '. Could not fit: ' + [...new Set(missed)].join(', ') : '.') +
+      (!external.complete ? ' Some connected calendars could not be checked.' : ''),
+      slots, alreadySaved, provisional: !external.complete, href: '/calendar' };
+  }
   const task = findTask(planning.tasks, query.task);
   if (!task) return empty('I couldn’t match “' + query.task + '” to one task. Use its name from Space, or add it in Settings.', '/tasks');
+  const replacement = query.replacement_event_id ? combined.find(event => event.id === query.replacement_event_id) : null;
+  if (query.replacement_event_id && (!replacement || replacement.read_only || !replacement.updated_at ||
+      !['task', 'run'].includes(replacement.kind) ||
+      !(String(replacement.task_series_id) === String(task.series_id) || task.titles.includes(replacement.task_title)))) {
+    return empty('The scheduled task changed or cannot be edited. Check Calendar before moving it.', '/calendar');
+  }
   const original = { ...planning.defaults, ...task.rule };
   const rule = { ...original, enabled: true };
   if (query.outdoor && (!task.updated_at || (!original.enabled && original.weather === 'any' && !original.daylight_only))) {
@@ -102,10 +129,14 @@ export async function planTask(query, timeZone, checking = []) {
     try { forecast = readForecast(await requestWeatherForecast(city)); }
     catch { return empty('The forecast for ' + city.name + ' couldn’t load. Try again before choosing a time for ' + task.title + '.', '/calendar'); }
   }
-  const plans = taskSuggestions(forecast, { task: { ...task, rule }, days, events: [...local.events, ...external.events],
+  const plans = taskSuggestions(forecast, { task: { ...task, rule }, days, events: combined.filter(event => event.id !== replacement?.id),
     records: records.days, timeZone, now: Date.now() / 1000 });
-  const slots = plans.flatMap(plan => [...plan.slots].sort((a, b) => a.rank - b.rank)
+  let slots = plans.flatMap(plan => [...plan.slots].sort((a, b) => a.rank - b.rank)
     .slice(0, days.length === 1 ? 3 : 1));
+  if (replacement) slots = slots.filter(slot => slot.start !== Date.parse(replacement.starts_at) / 1000)
+    .map(slot => ({ ...slot, replacement: { event_id: replacement.id, title: replacement.title,
+      day: dayKeyFor(timeZone)(Date.parse(replacement.starts_at) / 1000), version: replacement.updated_at,
+      source: replacement.source || null, calendar_label: replacement.calendar_label || null, has_guests: !!replacement.has_guests } }));
   const todayPlan = plans.find(plan => plan.day === today);
   const todayText = todayPlan?.reason === 'Task recorded' ? task.title + ' is already recorded today. ' :
     todayPlan?.reason === 'Task scheduled' ? task.title + ' is already booked today. ' : '';
@@ -116,7 +147,7 @@ export async function planTask(query, timeZone, checking = []) {
     return empty(todayText + reason + (external.complete ? '' : ' Some connected calendars couldn’t sync.'), '/calendar');
   }
   const length = durationLabel(slots[0].end - slots[0].start);
-  const result = todayText + 'Here ' + (slots.length === 1 ? 'is a time' : 'are times') + ' for ' + task.title +
+  const result = (replacement ? 'Suggested alternatives for moving ' + replacement.title + '. ' : '') + todayText + 'Here ' + (slots.length === 1 ? 'is a time' : 'are times') + ' for ' + task.title +
     ' (' + length + ')' + (needsWeather ? ' using the forecast for ' + city.name : '') + '.';
   return { text: result, slots, draft, alreadySaved, provisional: !external.complete };
 }

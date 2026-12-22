@@ -384,11 +384,14 @@ export class ChatSession {
         if (!checked.alreadySaved.includes(slot.id)) {
           if (checked.provisional) throw new Error('All connected calendars need to sync before adding these times.');
           if (!checked.slots.some(option => option.start === slot.start && option.end === slot.end &&
-              option.taskSeriesId === slot.taskSeriesId && option.taskTitle === slot.taskTitle)) {
+              option.taskSeriesId === slot.taskSeriesId && option.taskTitle === slot.taskTitle &&
+              option.replacement?.event_id === slot.replacement?.event_id && option.replacement?.version === slot.replacement?.version)) {
             throw new Error('That time is no longer recommended. Ask for updated times.');
           }
-          await writeReservation(slot.id, slot.taskTitle, slot.taskSeriesId,
-            new Date(slot.start * 1000).toISOString(), new Date(slot.end * 1000).toISOString());
+          const starts_at = new Date(slot.start * 1000).toISOString(), ends_at = new Date(slot.end * 1000).toISOString();
+          if (slot.replacement) {
+            await writeProposal({ id: slot.id, kind: 'calendar_edit', ...slot.replacement, changes: { starts_at, ends_at } });
+          } else await writeReservation(slot.id, slot.taskTitle, slot.taskSeriesId, starts_at, ends_at);
           saved('stellar:calendar:changed', Date.now() + ':' + slot.id);
         }
         this.updatePlan(thread, id, latest => ({ ...latest, slots: latest.slots.map(option =>
@@ -401,28 +404,101 @@ export class ChatSession {
     return error && added ? 'Added ' + added + ' of ' + slots.length + ' times. ' + error : error;
   });
 
-  resolveProposal = async (thread: string, id: string, proposal: Proposal, apply: boolean) => {
-    if (this.signedOut || this.proposalBusy(proposal.id)) return;
-    if (apply) {
-      this.proposalJobs.add(proposal.id);
-      this.status = 'Saving change…';
-      this.publish();
-    }
+  private messageActions(thread: string, id: string) {
+    return this.rows.get(thread)?.messages.find(message => message.id === id)?.actions ?? [];
+  }
+
+  private async applyProposal(thread: string, id: string, proposal: Proposal) {
+    let submitted = false;
     try {
-      if (apply) {
-        await writeProposal(proposal);
-        if (proposal.kind === 'reserve') saved('stellar:calendar:changed', Date.now() + ':' + proposal.id);
-        (this.host.stellarRecordsChanged ?? window.stellarRecordsChanged)?.();
-        this.status = '';
+      let payload = proposal;
+      if (proposal.kind === 'star_link') {
+        const resolve = (ref: string | null | undefined, target: number | null | undefined) => {
+          if (!ref) return target;
+          const created = this.messageActions(thread, id).find(action =>
+            action.kind === 'star_create' && action.reference === ref && action.result === 'Applied');
+          if (!created?.resourceId) throw new Error('Apply the referenced star creation first.');
+          return created.resourceId;
+        };
+        payload = { ...proposal, before_id: resolve(proposal.before_ref, proposal.before_id),
+          after_id: resolve(proposal.after_ref, proposal.after_id), before_ref: null, after_ref: null };
       }
       this.updateMessage(thread, id, message => ({ ...message, actions: message.actions?.map(action =>
-        action.id === proposal.id ? { ...action, result: apply ? 'Applied' : 'Dismissed' } : action) }), true);
+        action.id === proposal.id ? { ...action, pendingWrite: true, error: undefined } : action) }), true);
+      submitted = true;
+      const data = await writeProposal(payload);
+      const resourceId = proposal.kind === 'star_create' && typeof (data as { id?: unknown })?.id === 'number'
+        ? (data as { id: number }).id : undefined;
+      if (proposal.kind === 'reserve' || proposal.kind.startsWith('calendar_'))
+        saved('stellar:calendar:changed', Date.now() + ':' + proposal.id);
+      if (proposal.kind === 'planning_edit') saved('stellar:calendar:planning-changed', Date.now() + ':' + proposal.id);
+      if (proposal.kind.startsWith('metric_note_')) saved('stellar:metric-notes-changed', Date.now() + ':' + proposal.id);
+      (this.host.stellarRecordsChanged ?? window.stellarRecordsChanged)?.();
+      this.updateMessage(thread, id, message => ({ ...message, actions: message.actions?.map(action =>
+        action.id === proposal.id ? { ...action, result: 'Applied', resourceId, error: undefined, pendingWrite: false } : action) }), true);
+      return true;
     } catch (error) {
-      this.status = errorText(error);
+      this.updateMessage(thread, id, message => ({ ...message, actions: message.actions?.map(action =>
+        action.id === proposal.id ? { ...action, pendingWrite: submitted && error instanceof TypeError, error: errorText(error) } : action) }), true);
+      return false;
+    }
+  }
+
+  resolveProposal = async (thread: string, id: string, proposal: Proposal, apply: boolean) => {
+    if (this.signedOut || proposal.result || this.proposalBusy(proposal.id)) return;
+    if (!apply) {
+      this.updateMessage(thread, id, message => ({ ...message, actions: message.actions?.map(action =>
+        action.id === proposal.id ? { ...action, result: 'Dismissed', error: undefined, pendingWrite: false } : action) }), true);
+      return;
+    }
+    this.proposalJobs.add(proposal.id);
+    this.publish();
+    try {
+      await this.applyProposal(thread, id, proposal);
     } finally {
       this.proposalJobs.delete(proposal.id);
       this.publish();
     }
+  };
+
+  applyProposals = async (thread: string, id: string) => {
+    const actions = this.messageActions(thread, id).filter(action => !action.result);
+    if (this.signedOut || actions.some(action => action.pendingWrite || this.proposalBusy(action.id))) return;
+    actions.forEach(action => this.proposalJobs.add(action.id));
+    this.publish();
+    try {
+      for (const action of actions) {
+        if (this.signedOut || !await this.applyProposal(thread, id, action)) break;
+        this.proposalJobs.delete(action.id);
+        this.publish();
+      }
+    } finally {
+      actions.forEach(action => this.proposalJobs.delete(action.id));
+      this.publish();
+    }
+  };
+
+  dismissProposals = (thread: string, id: string) => {
+    if (this.signedOut || this.messageActions(thread, id).some(action => this.proposalBusy(action.id))) return;
+    this.updateMessage(thread, id, message => ({ ...message, actions: message.actions?.map(action =>
+      action.result ? action : { ...action, result: 'Dismissed', error: undefined, pendingWrite: false }) }), true);
+  };
+
+  applyCompletePlan = async (thread: string, id: string, plan: Plan, slots: SavedSlot[]) => {
+    await this.applyProposals(thread, id);
+    if (this.signedOut || this.messageActions(thread, id).some(action => !action.result)) return;
+    if (slots.length) await this.bookWithRules(thread, id, plan, slots);
+    else if (plan.draft?.changed && !plan.rulesSaved) await this.saveRules(thread, id, plan.draft);
+  };
+
+  bookWithRules = async (thread: string, id: string, plan: Plan, slots: SavedSlot[]) => {
+    if (plan.draft?.changed && !plan.rulesSaved) {
+      await this.saveRules(thread, id, plan.draft);
+      const updated = this.rows.get(thread)?.messages.find(message => message.id === id)?.plan;
+      if (!updated?.rulesSaved) return;
+      plan = updated;
+    }
+    await this.bookSlots(thread, id, plan, slots);
   };
 
   stopSpeech = (owner?: Window) => {

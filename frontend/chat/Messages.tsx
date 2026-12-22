@@ -120,20 +120,70 @@ function MessageHeader({ message, speech, options, onSpeak }: {
   </header>;
 }
 
-function ActionCard({ session, thread, message, action }: {
-  session: ChatSession; thread: string; message: string; action: Proposal;
+function ActionCard({ session, thread, message, action, controls = true }: {
+  session: ChatSession; thread: string; message: string; action: Proposal; controls?: boolean;
 }) {
   const busy = useSyncExternalStore(session.subscribe, () => session.proposalBusy(action.id));
   return <div className="chat-action">
     <p>{session.labels.describe(action)}</p>
-    <div className="chat-action-footer">
+    {(action.result || controls || action.pendingWrite && !busy) ? <div className="chat-action-footer">
       {action.result ? <span>{action.result}</span> : <>
         <button type="button" className="chat-button" disabled={busy}
-          onClick={() => void session.resolveProposal(thread, message, action, true)}>Apply change</button>
+          onClick={() => void session.resolveProposal(thread, message, action, true)}>{action.pendingWrite && !busy ? 'Retry change' : 'Apply change'}</button>
         <button type="button" className="chat-button" disabled={busy}
           onClick={() => void session.resolveProposal(thread, message, action, false)}>Dismiss</button>
       </>}
-    </div>
+    </div> : null}
+    {action.error && !action.result ? <p className="chat-plan-error" role="status">{action.error}</p> : null}
+    {action.pendingWrite && !action.result && !busy ? <p className="chat-plan-error" role="status">This request may have been saved. Check Stellar before retrying this step.</p> : null}
+  </div>;
+}
+
+function ActionGroup({ session, thread, message, actions }: { session: ChatSession; thread: string; message: string; actions: Proposal[] }) {
+  const busy = useSyncExternalStore(session.subscribe, () => actions.some(action => session.proposalBusy(action.id)));
+  const [individual, setIndividual] = useState(false);
+  const pending = actions.filter(action => !action.result).length;
+  const applied = actions.filter(action => action.result === 'Applied').length;
+  const interrupted = actions.some(action => !action.result && action.pendingWrite) && !busy;
+  if (actions.length === 1) return <ActionCard session={session} thread={thread} message={message} action={actions[0]} />;
+  return <section className="chat-action-group is-batch" aria-label="Proposed Changes">
+    <ol className="chat-action-steps">
+      {actions.map(action => <li key={action.id}><ActionCard session={session} thread={thread} message={message} action={action} controls={individual} /></li>)}
+    </ol>
+    {pending ? <div className="chat-action-group-footer">
+      <button type="button" className="chat-action-individual" aria-expanded={individual} onClick={() => setIndividual(!individual)}>
+        {individual ? 'Hide Individual Controls' : 'Review Individually'}
+      </button>
+      <span>{applied ? applied + ' of ' + actions.length + ' applied' : actions.length + ' proposed changes'}</span>
+      <button type="button" className="chat-button chat-batch-primary" disabled={busy || interrupted} onClick={() => void session.applyProposals(thread, message)}>{busy ? 'Applying…' : 'Apply All ' + pending + ' Changes'}</button>
+      <button type="button" className="chat-button" disabled={busy} onClick={() => session.dismissProposals(thread, message)}>Dismiss All</button>
+    </div> : <p className="chat-batch-receipt">{applied} of {actions.length} changes applied</p>}
+  </section>;
+}
+
+function slotKey(slot: Plan['slots'][number]) {
+  return slot.replacement?.event_id || slot.day + ':' + slot.taskSeriesId;
+}
+
+function CombinedPlanApproval({ session, thread, message, actions, plan }: {
+  session: ChatSession; thread: string; message: string; actions: Proposal[]; plan: Plan;
+}) {
+  const busy = useSyncExternalStore(session.subscribe, () => actions.some(action => session.proposalBusy(action.id)) ||
+    session.planProgress(message)?.busy === true);
+  const pending = actions.filter(action => !action.result).length;
+  const keys = new Set(plan.slots.filter(slot => slot.saved).map(slotKey));
+  const slots = plan.slots.filter(slot => {
+    const key = slotKey(slot);
+    if (slot.saved || slot.start <= Date.now() / 1000 || keys.has(key)) return false;
+    keys.add(key);
+    return true;
+  });
+  const rules = plan.draft?.changed && !plan.rulesSaved;
+  if (!pending || (!rules && !slots.length) || plan.provisional || actions.some(action => action.pendingWrite && !action.result)) return null;
+  return <div className="chat-action-group-footer">
+    <span>{pending} changes{rules ? ' · Save rules' : ''}{slots.length ? ' · ' + slots.length + ' best times' : ''}</span>
+    <button className="chat-button chat-batch-primary" type="button" disabled={busy}
+      onClick={() => void session.applyCompletePlan(thread, message, plan, slots)}>Apply Complete Plan</button>
   </div>;
 }
 
@@ -142,22 +192,22 @@ function PlanCard({ session, thread, message, plan }: {
 }) {
   const progress = useSyncExternalStore(session.subscribe, () => session.planProgress(message));
   const [open, setOpen] = useState(() => session.disclosure('rules', message));
-  const reservedDays = new Set(plan.slots.filter(slot => slot.saved).map(slot => slot.day));
+  const reservedDays = new Set(plan.slots.filter(slot => slot.saved).map(slotKey));
   const now = Date.now() / 1000;
   const rows = plan.slots.map(slot => ({
     slot,
-    status: slot.saved ? 'Added' : slot.start <= now ? 'Time passed' : reservedDays.has(slot.day) ? 'Day booked' : '',
+    status: slot.saved ? 'Added' : slot.start <= now ? 'Time passed' : reservedDays.has(slotKey(slot)) ? 'Day booked' : '',
   }));
   const available = rows.filter(row => !row.status).map(row => row.slot);
-  const addAll = available.length > 1 && new Set(available.map(slot => slot.day)).size === available.length;
+  const addAll = available.length > 1 && new Set(available.map(slotKey)).size === available.length;
   const { draft } = plan;
   return <div className="chat-plan">
     {rows.length ? <section className="chat-plan-suggestions">
       <header className="chat-plan-header">
         <h3 className="chat-plan-title"><Icon name="calendar" /><span>Suggested times</span></h3>
         {addAll ? <button type="button" className="chat-button chat-plan-add-all" disabled={progress?.busy}
-          aria-label={'Add ' + available.length + ' times to Calendar'}
-          onClick={() => void session.bookSlots(thread, message, plan, available)}>Add all {available.length}</button> : null}
+          aria-label={available.some(slot => slot.replacement) ? 'Apply ' + available.length + ' calendar changes' : (draft?.changed && !plan.rulesSaved ? 'Save rules and add ' : 'Add ') + available.length + ' times to Calendar'}
+          onClick={() => void session.bookWithRules(thread, message, plan, available)}>{available.some(slot => slot.replacement) ? 'Apply all ' : draft?.changed && !plan.rulesSaved ? 'Save rules & add ' : 'Add all '}{available.length}</button> : null}
       </header>
       {plan.provisional ? <p className="chat-plan-meta chat-plan-notice">Some connected calendars couldn’t sync.</p> : null}
       <ul className="chat-plan-slots">
@@ -168,14 +218,15 @@ function PlanCard({ session, thread, message, plan }: {
               <span>{session.labels.weekday(start)}</span><strong>{session.labels.date(start)}</strong>
             </time>
             <div className="chat-plan-details">
-              <strong>{session.labels.times(slot)}</strong>
+              <strong>{(plan.query.all_tasks || plan.query.tasks?.length) ? slot.taskTitle + ' · ' : ''}{session.labels.times(slot)}</strong>
               {Number.isFinite(slot.rain) ? <small className="chat-plan-meta">{slot.rain}% rain chance</small> : null}
+              {slot.replacement ? <small className="chat-plan-meta">Move {slot.replacement.title}{slot.replacement.has_guests ? ' · Guests may be notified' : ''}</small> : null}
             </div>
             {status
               ? <span className={'chat-plan-status' + (slot.saved ? ' is-saved' : '')}>{status}</span>
               : <button type="button" className="chat-button chat-plan-add" disabled={progress?.busy}
-                  aria-label={'Add ' + slot.taskTitle + ' to Calendar · ' + session.labels.slot(slot)}
-                  onClick={() => void session.bookSlots(thread, message, plan, [slot])}><Icon name="plus" />Add</button>}
+                  aria-label={(slot.replacement ? 'Move ' : 'Add ') + slot.taskTitle + ' to Calendar · ' + session.labels.slot(slot)}
+                  onClick={() => void session.bookWithRules(thread, message, plan, [slot])}><Icon name="plus" />{slot.replacement ? draft?.changed && !plan.rulesSaved ? 'Save & move' : 'Move' : draft?.changed && !plan.rulesSaved ? 'Save & add' : 'Add'}</button>}
           </li>;
         })}
       </ul>
@@ -227,8 +278,9 @@ export const MessageView = memo(function MessageView({ session, thread, options,
           </header>}
       {entries.length || live ? <ActivityPanel session={session} id={id} entries={entries} live={live} /> : null}
       <Markdown text={message?.content ?? live?.content ?? ''} contentRef={content} />
-      {message?.actions?.map(action => <ActionCard session={session} thread={thread} message={id} action={action} key={action.id} />)}
+      {message?.actions?.length ? <ActionGroup session={session} thread={thread} message={id} actions={message.actions} /> : null}
       {message?.plan ? <PlanCard session={session} thread={thread} message={id} plan={message.plan} /> : null}
+      {message?.plan && message.actions?.length ? <CombinedPlanApproval session={session} thread={thread} message={id} actions={message.actions} plan={message.plan} /> : null}
     </div>
   </article>;
 });

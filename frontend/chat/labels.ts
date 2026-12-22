@@ -72,6 +72,49 @@ export function makeLabels(timeZone: string) {
         return 'Stop daily task · ' + action.title + ' · last day ' + action.last_day;
       case 'task_resume':
         return 'Resume daily task · ' + action.title;
+      case 'star_move':
+        return 'Move star · ' + action.title + ' · ' + Math.round(action.x * 100) + '% across, ' + Math.round(action.y * 100) + '% down';
+      case 'star_remove':
+        return 'Permanently delete star · ' + action.title + ' and its dependencies';
+      case 'completion_time':
+        return 'Correct completion time · ' + action.title + ' · ' + dateTime.format(new Date(action.at));
+      case 'starter_task':
+        return 'Add starter task · ' + ({ 'wake-up': 'Wake Up', walk: 'Take a Walk', read: 'Read', stretch: 'Stretch' })[action.key];
+      case 'task_order':
+        return 'Reorder daily tasks · ' + action.titles.join(' → ');
+      case 'task_lifecycle':
+        return ({ bin: 'Move task to bin', restore: 'Restore task', delete: 'Permanently delete daily task' })[action.operation] + ' · ' + action.title;
+      case 'calendar_create':
+        return 'Create event · ' + action.title + ' · ' + dateTime.formatRange(new Date(action.starts_at), new Date(action.ends_at)) +
+          (action.all_day ? ' · All day' : '') + ' · ' + (action.destination?.label || 'Stellar') + (action.notes ? ' · ' + action.notes : '');
+      case 'calendar_edit': {
+        const changes = action.changes;
+        const details = Object.entries(changes).map(([key, value]) => {
+          if (key === 'starts_at' || key === 'ends_at') return (key === 'starts_at' ? 'Start ' : 'End ') + dateTime.format(new Date(String(value)));
+          if (key === 'all_day') return value ? 'All day' : 'Timed event';
+          if (key === 'title') return 'Rename to ' + value;
+          return 'Notes: ' + (value || 'Clear');
+        });
+        return 'Edit event · ' + action.title + ' · ' + action.day + ' · ' + (action.calendar_label || 'Stellar') +
+          ' · ' + details.join(' · ') + (action.has_guests ? ' · Guests may be notified' : '');
+      }
+      case 'calendar_remove':
+        return 'Remove event · ' + action.title + ' · ' + action.day + ' · ' + (action.calendar_label || 'Stellar') +
+          (action.has_guests ? ' · Guests may be notified' : '');
+      case 'metric_note_create':
+      case 'metric_note_edit':
+      case 'metric_note_remove':
+        return ({ metric_note_create: 'Annotate metric', metric_note_edit: 'Edit annotation', metric_note_remove: 'Remove annotation' })[action.kind] +
+          ' · ' + action.metric + ' · ' + action.start_day + (action.end_day !== action.start_day ? ' – ' + action.end_day : '') + ' · ' + action.note;
+      case 'planning_edit': {
+        const changes = action.changes;
+        const ruleNames: Record<string, string> = { enabled: 'Planning', duration_minutes: 'Minutes', duration_seconds: 'Seconds',
+          earliest: 'Earliest', latest: 'Latest', weather: 'Weather', daylight_only: 'Daylight only', min_temperature_c: 'Min °C',
+          max_temperature_c: 'Max °C', max_rain_percent: 'Max rain %', max_wind_kph: 'Max gust km/h', buffer_minutes: 'Buffer minutes', icon: 'Icon' };
+        return 'Planning rules · ' + action.title + ' · ' + Object.entries(changes).map(([key, value]) =>
+          ruleNames[key] + ' ' + (value === null ? 'Default' : typeof value === 'boolean' ? value ? 'On' : 'Off' :
+            (key === 'earliest' || key === 'latest') && typeof value === 'number' ? deadline(value) : value)).join(' · ');
+      }
       default:
         return 'Review task change';
     }

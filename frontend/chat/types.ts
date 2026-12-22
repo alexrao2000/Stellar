@@ -8,24 +8,41 @@ export interface ChatBoot {
   options: { models: Record<string, string>; efforts: Record<string, string>; defaults: Selection };
 }
 export type ReportState = 'done' | 'incomplete' | 'unreported' | 'unknown';
-export type Proposal = { id: string; result?: 'Applied' | 'Dismissed' } & (
+export type Proposal = { id: string; result?: 'Applied' | 'Dismissed'; resourceId?: number; error?: string; pendingWrite?: boolean } & (
   | { kind: 'daily_task'; title: string; optional: boolean; starts_on?: string | null; deadline_minutes?: number | null }
   | { kind: 'report'; title: string; day: string; state: ReportState; expected_state: ReportState }
   | { kind: 'reserve'; title: string; series_id: number; starts_at: string; ends_at: string }
   | { kind: 'weight'; day: string; lbs: number }
   | { kind: 'wake'; day: string; time: string }
-  | { kind: 'star_create'; title: string; notes?: string | null; remind_at?: string | null }
+  | { kind: 'star_create'; title: string; notes?: string | null; remind_at?: string | null; reference?: string | null }
   | { kind: 'star_rename'; star_id: number; title: string; new_title: string }
   | { kind: 'star_note'; star_id: number; title: string; notes: string }
   | { kind: 'star_resolve'; star_id: number; title: string; done: boolean; expected_resolved_at?: string | null }
   | { kind: 'star_reminder'; star_id: number; title: string; at: string | null }
-  | { kind: 'star_link'; before_id: number; before_title: string; after_id: number; after_title: string; linked: boolean }
+  | { kind: 'star_link'; before_id?: number | null; before_ref?: string | null; before_title: string; after_id?: number | null; after_ref?: string | null; after_title: string; linked: boolean }
   | { kind: 'task_edit'; series_id: number; title: string; from_day?: string | null;
       changes: { title?: string; optional?: boolean; deadline_minutes?: number | null } }
   | { kind: 'task_stop'; series_id: number; title: string; last_day: string }
   | { kind: 'task_resume'; series_id: number; title: string }
+  | { kind: 'star_move'; star_id: number; title: string; x: number; y: number }
+  | { kind: 'star_remove'; star_id: number; title: string }
+  | { kind: 'task_order'; titles: string[] }
+  | { kind: 'completion_time'; record_id: number; title: string; day: string; at: string }
+  | { kind: 'starter_task'; key: 'wake-up' | 'walk' | 'read' | 'stretch' }
+  | { kind: 'task_lifecycle'; series_id: number; title: string; operation: 'bin' | 'restore' | 'delete' }
+  | { kind: 'calendar_create'; title: string; notes: string; starts_at: string; ends_at: string; all_day: boolean;
+      destination?: { connection_id: string; calendar_id: string; label: string } | null }
+  | ({ kind: 'calendar_edit'; changes: { title?: string; notes?: string; starts_at?: string; ends_at?: string; all_day?: boolean } } & CalendarTarget)
+  | ({ kind: 'calendar_remove' } & CalendarTarget)
+  | { kind: 'metric_note_create'; metric: string; note: string; start_day: string; end_day: string }
+  | { kind: 'metric_note_edit' | 'metric_note_remove'; metric: string; note: string; start_day: string; end_day: string; annotation_id: string; version: string }
+  | { kind: 'planning_edit'; series_id: number; title: string; expected_version: string; changes: Partial<PlanningRule> }
 );
 
+interface CalendarTarget {
+  event_id: string; title: string; day: string; version: string;
+  source?: string | null; calendar_label?: string | null; has_guests?: boolean;
+}
 export interface PlanningRule {
   enabled: boolean;
   duration_minutes: number;
@@ -45,6 +62,10 @@ type Constraints = Pick<PlanningRule, 'earliest' | 'latest' | 'weather' | 'dayli
   | 'min_temperature_c' | 'max_temperature_c' | 'max_rain_percent' | 'max_wind_kph' | 'buffer_minutes'>;
 export interface PlanQuery {
   task: string;
+  all_tasks?: boolean | null;
+  tasks?: string[] | null;
+  replacement_event_id?: string | null;
+  replacement_day?: string | null;
   days: number;
   duration_seconds?: number | null;
   start?: string | null;
@@ -68,6 +89,7 @@ export interface Slot {
   rain: number | null;
   taskTitle: string;
   taskSeriesId: number;
+  replacement?: CalendarTarget;
 }
 export interface SavedSlot extends Slot { id: string; saved?: boolean }
 export interface PlanResult {

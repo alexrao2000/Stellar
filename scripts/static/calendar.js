@@ -4,11 +4,12 @@
    Visibility-aware refreshes retain the page and never replace an open editor.
    Booking uses stable IDs, server versions and database conflict checks.
 */
-import { mountConnections } from './calendar-settings.js?v=6';
+import { mountConnections } from './calendar-settings.js?v=7';
 import { notifyWeather, requestWeatherForecast } from './weather-background.js?v=2';
 import { dayKeyFor, describeWeather, readForecast } from './weather-model.js?v=4';
-import { durationLabel, eventLayout, interval, localParts, overlaps, taskDurationSeconds, taskSuggestions, shiftDay, weekStart, zonedTime } from './calendar-model.js?v=5';
+import { durationLabel, eventLayout, interval, localParts, overlaps, taskDurationSeconds, taskSuggestions, taskAgendaSuggestions, addReplacementSuggestions, windowWeather, shiftDay, weekStart, zonedTime } from './calendar-model.js?v=6';
 import { assignTaskIcons, taskIcon } from './task-icons.js?v=1';
+import { conditions, forecastSlices, timelineWeather, weatherSummary } from './calendar-weather.js?v=1';
 
 const boot = JSON.parse(document.getElementById('calendar-boot').textContent);
 const $ = selector => document.querySelector(selector);
@@ -53,6 +54,7 @@ let editingEvent = null, booking = null, creatorId = null, lastPlanTime = 0;
 let localEvents = [], externalEvents = [], externalReady = false, planningReady = false, allTasks = [], plannedTasks = [], connections = [];
 let externalError = '', planningError = '', externalJob, planningJob, externalSeq = 0, externalChecked = 0, externalKey = '', planningChecked = 0;
 let selectedTaskId = read('stellar:calendar:planned-task') || '';
+const allMode = () => selectedTaskId === 'all';
 const plannedTask = () => plannedTasks.find(task => String(task.series_id) === String(selectedTaskId));
 const cityValid = value => value && typeof value.name === 'string' && value.name.trim() && Number.isFinite(value.latitude) && Number.isFinite(value.longitude) &&
   Math.abs(value.latitude) <= 90 && Math.abs(value.longitude) <= 180;
@@ -66,6 +68,7 @@ const active = () => !document.hidden && window.stellarPageActive?.() !== false;
 const editing = () => !!document.querySelector('.cal-dialog[open]');
 const forecastRefresh = 15 * 60000, forecastExpiry = 45 * 60000;
 const usableForecast = () => forecast && Date.now() - forecastAt < forecastExpiry ? forecast : null;
+let weatherVisible = read('stellar:calendar:weather-overlay') !== false;
 const slotsCount = () => plans.reduce((sum, day) => sum + day.slots.length, 0);
 
 async function request(url, options = {}) {
@@ -95,6 +98,11 @@ function status() {
   if ($('#cal-location').textContent !== cityLabel) $('#cal-location').textContent = cityLabel;
   $('#cal-weather-retry').disabled = weatherPending || !place;
   const task = plannedTask(), needsWeather = task && (task.rule.weather !== 'any' || task.rule.daylight_only);
+  if (allMode() && planningReady && eventsReady && recordsReady) {
+    const missed = plans.reduce((sum, day) => sum + (day.missed?.length || 0), 0);
+    $('#cal-weather-status').textContent = slotsCount() + ' suggested tasks' + (missed ? ' · ' + missed + ' without a suitable slot' : '') + (!externalReady ? ' · Provisional' : '');
+    return;
+  }
   $('#cal-weather-status').textContent = !planningReady ? 'Loading task planning settings…' : !task ? 'No tasks are available for planning.' :
     !eventsReady || !recordsReady ? 'Checking Stellar events and task records…' : needsWeather && (!usableForecast() || weatherError) ?
     weatherError || (!place ? 'Choose a weather location for this task.' : 'Loading the forecast required for this task…') :
@@ -107,26 +115,92 @@ function calculate() {
   const days = span(), task = plannedTask();
   const needsWeather = task && (task.rule.weather !== 'any' || task.rule.daylight_only);
   const weather = usableForecast();
-  if (task && eventsReady && planningReady && recordsReady && (!needsWeather || weather)) {
+  if (allMode() && eventsReady && planningReady && recordsReady) {
+    plans = taskAgendaSuggestions(weather, { tasks: plannedTasks, days, events, records, timeZone: tz, now: Date.now() / 1000 });
+  } else if (task && eventsReady && planningReady && recordsReady && (!needsWeather || weather)) {
     plans = taskSuggestions(weather, { task, days, events, records, timeZone: tz, now: Date.now() / 1000 });
   } else plans = days.map(day => ({ day, slots: [], reason: !planningReady ? 'Task settings unavailable' : !task ? 'No tasks available for planning' :
     !eventsReady ? 'Waiting for the Stellar calendar' : !recordsReady ? 'Task records unavailable' : 'Weather forecast required for this task' }));
+  if (eventsReady && recordsReady && planningReady) {
+    addReplacementSuggestions(weather, { plans, tasks: allMode() ? plannedTasks : task ? [task] : [],
+      events, records, timeZone: tz, now: Date.now() / 1000, onePerEvent: allMode() });
+  }
   lastPlanTime = Date.now();
 }
 
-function isDone(event) { return ['run', 'task'].includes(event.kind) && records[dateKey(interval(event).start)]?.some(row => row.title === (event.task_title || 'Run') && row.is_completed); }
+function isDone(event) {
+  return ['run', 'task'].includes(event.kind) && records[dateKey(interval(event).start)]?.some(row =>
+    row.is_completed && ((row.series_id != null && String(row.series_id) === String(event.task_series_id)) ||
+      row.title === (event.task_title || 'Run')));
+}
+function taskForEvent(event) {
+  if (!['task', 'run'].includes(event.kind)) return null;
+  return allTasks.find(task => String(task.series_id) === String(event.task_series_id) ||
+    (task.titles || [task.title]).includes(event.task_title));
+}
+function weatherRisk(event) {
+  const task = taskForEvent(event), range = interval(event);
+  return task?.rule.enabled && range.start > Date.now() / 1000 && !isDone(event) &&
+    windowWeather(usableForecast(), range.start, range.end, task.rule).suitable === false;
+}
 function conflicted(event) { return ['run', 'task'].includes(event.kind) && events.some(other => other.id !== event.id && other.blocks_time !== false && overlaps(interval(event), interval(other))); }
+
+function weatherAccent(button, item, first, last, forecast) {
+  if (!weatherVisible || !forecast) return;
+  const range = interval(item), start = Math.max(first, range.start), end = Math.min(last, range.end);
+  const slices = forecastSlices(forecast, start, end);
+  const detail = weatherSummary(slices, start, end);
+  if (!detail) return;
+  button.dataset.weather = detail.labels.join(', ');
+  button.style.setProperty('--cal-weather-accent', detail.gradient);
+  button.style.setProperty('--cal-weather-wash', detail.wash);
+  button.title = [button.title, detail.description].filter(Boolean).join(' · ');
+  button.setAttribute('aria-label', [button.getAttribute('aria-label') || button.textContent, detail.description].join(' · '));
+  if (item.anchor == null && !item.all_day) {
+    const badge = element('small', detail.temperature ? conditions[slices[0].kind].icon + ' ' + detail.temperature : detail.labels[0], 'cal-event-weather');
+    badge.setAttribute('aria-hidden', 'true');
+    button.append(badge);
+  }
+}
+
+function weatherBands(column, day, forecast) {
+  if (!forecast || !weatherVisible) return [];
+  const bands = timelineWeather(forecast, day, tz);
+  const layer = element('div', null, 'cal-weather-bands');
+  layer.setAttribute('aria-hidden', 'true');
+  for (const band of bands) {
+    const info = conditions[band.kind], node = element('div', null, 'cal-weather-band');
+    node.dataset.weather = band.kind;
+    node.style.setProperty('--weather-color', info.color);
+    node.style.top = band.startMinute / 60 * 76 + 'px';
+    node.style.height = (band.endMinute - band.startMinute) / 60 * 76 + 'px';
+    if (band.endMinute - band.startMinute >= 30) {
+      for (let minute = band.startMinute; minute < band.endMinute - 10; minute += 120) {
+        const sample = band.samples.findLast(sample => sample.minute <= minute) || band;
+        const degrees = Number.isFinite(sample.temperature) ? Math.round(sample.temperature * 9 / 5 + 32) + '°' : '';
+        const value = ['rain', 'rainLikely', 'storm', 'snow'].includes(band.kind) ? sample.rain + '%' : degrees;
+        const label = element('span', info.icon + (value ? ' ' + value : ''), 'cal-weather-band-label');
+        label.style.top = ((minute - band.startMinute) / 60 * 76 + 6) + 'px';
+        node.append(label);
+      }
+    }
+    layer.append(node);
+  }
+  column.append(layer);
+  return bands;
+}
 
 function eventButton(event) {
   const button = element('button', null, 'cal-event'); button.type = 'button';
   button.dataset.kind = event.kind; if (event.source) button.dataset.source = event.source; button.dataset.event = event.id;
-  const done = isDone(event), conflict = conflicted(event);
+  const done = isDone(event), conflict = conflicted(event), weatherConflict = weatherRisk(event);
   if (done) button.classList.add('is-complete');
   if (conflict) button.classList.add('is-conflicted');
+  if (weatherConflict) button.classList.add('is-weather-risk');
   button.append(element('strong', (['run', 'task'].includes(event.kind) ? '✦ ' : '') + event.title));
   const time = event.all_day ? 'All day' : timeRange(interval(event).start, interval(event).end);
   if (!event.all_day && event.anchor == null) button.append(element('small', time));
-  button.title = `${event.title} · ${time}` + (conflict ? ' · Conflicts with another event' : done ? ' · Task recorded' : '');
+  button.title = `${event.title} · ${time}` + (conflict ? ' · Conflicts with another event' : done ? ' · Task recorded' : '') + (weatherConflict ? ' · Forecast no longer fits the task rules' : '');
   if (event.anchor != null) button.setAttribute('aria-label', button.title);
   button.addEventListener('click', () => openEditor(event));
   return button;
@@ -175,6 +249,8 @@ function render() {
   const known = new Set(allTasks.map(task => String(task.series_id)));
   const otherSeries = new Set(events.filter(item => item.kind === 'task' || item.kind === 'run').map(seriesFor).map(String).filter(id => !known.has(id)));
   const icons = assignTaskIcons([...allTasks, ...[...otherSeries].map(id => ({ series_id: `legacy:${id}` }))]);
+  const currentForecast = usableForecast();
+  const visibleConditions = new Set();
   const days = span(), heads = $('#cal-day-heads'), grid = $('#cal-grid'), outlook = $('#cal-outlook');
   app.dataset.view = view; app.style.setProperty('--cal-days', days.length);
   $('#cal-date').value = selectedDay;
@@ -193,20 +269,21 @@ function render() {
     head.dataset.selected = String(day === selectedDay);
     head.classList.toggle('is-today', day === today());
     dayButton.append(document.createTextNode(shortDay.format(noon * 1000)), element('strong', +day.slice(-2)));
-    if (forecast) {
-      const weatherDay = forecast.days.find(row => row.key === dayKeyFor(forecast.timezone)(noon));
+    if (currentForecast) {
+      const weatherDay = currentForecast.days.find(row => row.key === dayKeyFor(currentForecast.timezone)(noon));
       if (weatherDay) dayButton.append(element('small', `${describeWeather(weatherDay.code)[1]} ${Math.round(weatherDay.high * 9 / 5 + 32)}°`, 'cal-day-weather'));
     }
     const allDay = element('div', null, 'cal-all-day');
     events.filter(event => event.all_day && overlaps(interval(event), { start: first, end: last })).forEach(event => {
-      const button = eventButton(event); button.addEventListener('click', e => e.stopPropagation()); allDay.append(button);
-      if (day === selectedDay) mobileAllDay.append(eventButton(event));
+      const button = eventButton(event); weatherAccent(button, event, first, last, currentForecast); button.addEventListener('click', e => e.stopPropagation()); allDay.append(button);
+      if (day === selectedDay) { const mobileButton = eventButton(event); weatherAccent(mobileButton, event, first, last, currentForecast); mobileAllDay.append(mobileButton); }
     });
     head.append(dayButton, allDay);
     dayButton.addEventListener('click', () => { selectedDay = day; remember(); render(); });
     heads.append(head);
     const column = element('div', null, 'cal-day-column'); column.dataset.day = day;
     column.classList.toggle('is-today', day === today()); column.classList.toggle('is-selected', day === selectedDay);
+    for (const band of weatherBands(column, day, currentForecast)) visibleConditions.add(band.kind);
     const suggestionEvents = (plans.find(plan => plan.day === day)?.slots || []).map(slot => ({ id: 'suggestion-' + slot.start,
       starts_at: new Date(slot.start * 1000).toISOString(), ends_at: new Date(slot.end * 1000).toISOString(), slot }));
     const positioned = eventLayout([...events.filter(event => !event.all_day), ...suggestionEvents], day, tz);
@@ -214,12 +291,14 @@ function render() {
       let button;
       if (item.slot) {
         button = element('button', null, 'cal-event is-suggestion'); button.dataset.slot = item.slot.start;
+        if (item.slot.replacementId) button.classList.add('is-replacement');
         const label = item.anchor == null ? `${timeLabel(item.slot.start)} · ${item.slot.taskTitle}` : item.slot.taskTitle;
         button.append(element('strong', `✧ ${label}`));
         button.setAttribute('aria-label', `${dayLabel(day)}, ${timeLabel(item.slot.start)}, suggested ${item.slot.taskTitle}, ${durationLabel(item.slot.end - item.slot.start)}${!externalReady ? ', provisional' : item.slot.rank === 1 ? ', best match' : ''}`);
-        button.title = slotDescription(item.slot);
+        button.title = (item.slot.replacementId ? 'Move existing task · ' : '') + slotDescription(item.slot);
         button.addEventListener('click', () => openRun(item.slot));
       } else button = eventButton(item);
+      weatherAccent(button, item, first, last, currentForecast);
       if (item.anchor != null) {
         const series = String(seriesFor(item));
         column.append(taskCallout(button, item, icons.get(known.has(series) ? series : `legacy:${series}`)));
@@ -235,15 +314,32 @@ function render() {
     const plan = plans.find(row => row.day === day), card = element('article', null, 'cal-outlook-day');
     card.append(element('strong', dayLabel(day)));
     if (!plan.slots.length) card.append(element('p', plan.reason));
+    else if (plan.missed?.length) card.append(element('p', plan.reason));
     plan.slots.forEach(slot => {
       const button = element('button', null, 'cal-slot-link'); button.type = 'button';
-      button.append(element('span', timeLabel(slot.start)), element('small', slot.rank === 1 ? 'Best match ✧' : slot.rain == null ? 'Free slot' : `${slot.rain}% rain`));
+      button.append(element('span', (allMode() ? slot.taskTitle + ' · ' : '') + timeLabel(slot.start)), element('small', slot.replacementId ? 'Move task' : slot.rank === 1 ? 'Best match ✧' : slot.rain == null ? 'Free slot' : `${slot.rain}% rain`));
       button.addEventListener('click', () => openRun(slot)); card.append(button);
     });
     outlook.append(card);
   }
+  const legend = $('#cal-weather-legend');
+  legend.replaceChildren();
+  legend.hidden = !weatherVisible;
+  if (weatherVisible && visibleConditions.size) {
+    for (const [key, info] of Object.entries(conditions)) if (visibleConditions.has(key)) {
+      const label = element('span', info.icon + ' ' + info.label, 'cal-weather-key');
+      label.style.setProperty('--weather-color', info.color);
+      legend.append(label);
+    }
+    legend.append(element('span', place.name + ' · Hourly forecast', 'cal-weather-source'));
+  } else if (weatherVisible) {
+    legend.append(element('span', place ? 'Forecast unavailable for this period' : 'Choose a city to display forecast conditions.'));
+  }
+  $('#cal-weather-toggle').setAttribute('aria-pressed', String(weatherVisible));
   paintNow();
 }
+
+$('#cal-weather-toggle').addEventListener('click', () => { weatherVisible = !weatherVisible; save('stellar:calendar:weather-overlay', weatherVisible); render(); });
 
 function paintNow() {
   document.querySelectorAll('.cal-now').forEach(line => line.remove());
@@ -372,18 +468,21 @@ function openEditor(event = null, day = selectedDay, start = null) {
   $('#cal-editor-title').textContent = event?.read_only ? 'Calendar event · read only' : event ? 'Edit event' : 'New event'; $('#cal-delete').hidden = !event || event.read_only;
   $('#cal-event-source').textContent = event?.source ? `${event.calendar_label} · ${event.recurring ? 'This occurrence only. ' : ''}${event.has_guests ? 'Edits may notify invited guests.' : ''}` : 'Choose where this event is saved.';
   $('#cal-event-time').hidden = form.all_day.checked;
-  dialog.querySelector('.cal-form-error').textContent = event && conflicted(event) ? 'This task overlaps another event. Move it to a free time.' : '';
+  dialog.querySelector('.cal-form-error').textContent = event && conflicted(event) ? 'This task overlaps another event. Move it to a free time.' : event && weatherRisk(event) ? 'The forecast no longer fits this task’s planning rules. Check the suggested alternatives.' : '';
   dialog.showModal(); form.elements.title.focus();
 }
 
 function openRun(slot) {
   if (mutating) return;
-  booking = slot; creatorId = crypto.randomUUID();
+  booking = slot;
+  editingEvent = slot.replacementId ? events.find(event => event.id === slot.replacementId) : null;
+  creatorId = editingEvent && !editingEvent.source ? editingEvent.id : crypto.randomUUID();
   $('#cal-run-time').textContent = `${dayLabel(slot.day)} · ${timeRange(slot.start, slot.end)}`;
   $('#cal-run h2').textContent = slot.taskTitle;
-  $('#cal-book-run').textContent = 'Schedule ' + slot.taskTitle;
+  $('#cal-book-run').textContent = (editingEvent ? 'Move ' : 'Schedule ') + slot.taskTitle;
   $('#cal-run-weather').textContent = slotDescription(slot);
-  populateDestinations($('#cal-run-destination'));
+  populateDestinations($('#cal-run-destination'), editingEvent);
+  $('#cal-run-destination').disabled = !!editingEvent;
   $('#cal-run .cal-form-error').textContent = externalReady ? '' : 'This slot is provisional while connected calendars are checked.';
   $('#cal-run').showModal();
 }
@@ -447,13 +546,13 @@ $('#cal-book-run').addEventListener('click', () => {
     return;
   }
   calculate();
-  if (!plans.some(day => day.slots.some(slot => slot.start === booking.start && slot.end === booking.end && slot.taskSeriesId === booking.taskSeriesId))) {
+  if (!plans.some(day => day.slots.some(slot => slot.start === booking.start && slot.end === booking.end && slot.taskSeriesId === booking.taskSeriesId && slot.replacementId === booking.replacementId && slot.replacementVersion === booking.replacementVersion))) {
     $('#cal-run .cal-form-error').textContent = 'This slot is no longer recommended. Choose an updated time on the calendar.';
     return;
   }
   if (records[booking.day]?.some(row => row.title === booking.taskTitle && row.is_completed)) { $('#cal-run .cal-form-error').textContent = 'This run is already recorded. No reservation is needed.'; return; }
-  writeEvent({ id: creatorId, title: booking.taskTitle, notes: '', starts_at: new Date(booking.start * 1000).toISOString(), ends_at: new Date(booking.end * 1000).toISOString(),
-    all_day: false, kind: 'task', task_title: booking.taskTitle, task_series_id: booking.taskSeriesId }, $('#cal-run'));
+  writeEvent({ id: creatorId, title: editingEvent?.title || booking.taskTitle, notes: editingEvent?.notes || '', starts_at: new Date(booking.start * 1000).toISOString(), ends_at: new Date(booking.end * 1000).toISOString(),
+    all_day: false, kind: 'task', task_title: booking.taskTitle, task_series_id: booking.taskSeriesId, version: editingEvent?.updated_at || null }, $('#cal-run'), editingEvent ? 'PUT' : 'POST');
 });
 $('#cal-delete').addEventListener('click', async () => {
   if (mutating || !editingEvent) return;
@@ -581,18 +680,18 @@ async function loadPlanning(force = false) {
     if (!Array.isArray(data.tasks)) throw new Error('Task planning settings could not load.');
     allTasks = data.tasks;
     plannedTasks = allTasks.filter(task => task.rule.enabled);
-    if (!plannedTask()) {
+    if (!plannedTask() && !(allMode() && plannedTasks.length)) {
       const first = plannedTasks.find(task => task.updated_at && task.rule.weather !== 'any')
         || plannedTasks.find(task => task.updated_at) || plannedTasks[0];
       selectedTaskId = String(first?.series_id || '');
     }
-    const select = $('#cal-plan-task'); select.replaceChildren(...(plannedTasks.length ? plannedTasks.map(task => new Option(task.title, task.series_id)) : [new Option('No tasks to plan', '')]));
-    select.value = selectedTaskId; planningReady = true; planningError = ''; planningChecked = Date.now();
+    const select = $('#cal-plan-task'); select.replaceChildren(...(plannedTasks.length ? [new Option('All Tasks', 'all'), ...plannedTasks.map(task => new Option(task.title, task.series_id))] : [new Option('No tasks to plan', '')]));
+    select.value = selectedTaskId; select.title = select.selectedOptions[0]?.textContent || ''; planningReady = true; planningError = ''; planningChecked = Date.now();
     if (!editing()) render(); else status();
   }).catch(error => { planningReady = false; planningError = error.message; if (!editing()) render(); else status(); }).finally(() => { planningJob = null; });
   return planningJob;
 }
-$('#cal-plan-task').addEventListener('change', event => { selectedTaskId = event.target.value; save('stellar:calendar:planned-task', selectedTaskId); render(); });
+$('#cal-plan-task').addEventListener('change', event => { selectedTaskId = event.target.value; event.target.title = event.target.selectedOptions[0]?.textContent || ''; save('stellar:calendar:planned-task', selectedTaskId); render(); });
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || editing()) return;
   document.querySelectorAll('.is-callout:is(:hover,:focus-visible)').forEach(button => button.setAttribute('data-label-dismissed', ''));

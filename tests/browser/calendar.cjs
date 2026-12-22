@@ -18,19 +18,24 @@ async function check(engine, mobile) {
     await page.clock.install({ time: new Date(hour(8) * 1000) });
     const errors = [], documents = [], mutations = [];
     page.on('pageerror', error => errors.push(error.message));
-    page.on('request', req => { if (req.resourceType() === 'document') documents.push(req.url()); if (req.method() !== 'GET') mutations.push(new URL(req.url()).pathname); });
+    page.on('request', req => { if (req.resourceType() === 'document') documents.push(req.url()); if (req.method() !== 'GET' && new URL(req.url()).pathname !== '/api/changes/ticket') mutations.push(new URL(req.url()).pathname); });
     const byDay = records(); byDay['2026-11-17'][0].is_completed = false;
     let revision = 1, sequence = 0;
     const makeEvent = (id, title, start, end, extra = {}) => ({ id, title, starts_at: new Date(start * 1000).toISOString(), ends_at: new Date(end * 1000).toISOString(),
       notes: '', all_day: false, kind: 'event', task_title: null, run_day: null, time_zone: 'America/Los_Angeles', updated_at: '2026-11-16T16:00:00.000Z', ...extra });
     let stored = [makeEvent('00000000-0000-0000-0000-000000000001', 'Planning session', hour(9), hour(10))];
-    let releaseWeather, wetToday = false; const pendingWeather = new Promise(resolve => { releaseWeather = resolve; });
+    let releaseWeather, wetToday = false, runWeatherChanged = false; const pendingWeather = new Promise(resolve => { releaseWeather = resolve; });
     await context.route('**/api/**', async route => {
       const req = route.request(), url = new URL(req.url());
       if (url.pathname === '/api/weather/forecast') {
         await pendingWeather;
         const data = forecast();
         if (wetToday) data.hourly.precipitation_probability.fill(100, 0, 24);
+        if (runWeatherChanged) {
+          data.hourly.precipitation_probability[11] = 90; data.hourly.precipitation[11] = 2; data.hourly.weather_code[11] = 63;
+          data.hourly.precipitation_probability[12] = 5; data.hourly.precipitation[12] = 0;
+          data.hourly.weather_code[12] = 2; data.hourly.sunshine_duration[12] = 3200;
+        }
         return route.fulfill({ json: data });
       }
       if (url.pathname === '/api/calendar/external-events') return route.fulfill({ json: { events: [], complete: true, errors: [], connections: [] } });
@@ -54,7 +59,42 @@ async function check(engine, mobile) {
     assert.equal(await page.locator('.cal-event.is-suggestion').count(), 0, 'Events appear before forecast completion');
     releaseWeather();
     await page.locator(`.cal-event[data-slot="${hour(10)}"]`).waitFor();
+    const rainEvent = page.locator('.cal-event[data-event="00000000-0000-0000-0000-000000000001"]');
+    assert.match(await rainEvent.getAttribute('data-weather'), /Rain/);
+    assert.match(await rainEvent.getAttribute('aria-label'), /90% rain chance/);
+    assert(await page.locator('.cal-weather-band[data-weather=rain]').count() > 0);
+    await page.locator('#cal-scroll').evaluate(el => { el.scrollTop = 7 * 76; });
+    await page.clock.fastForward(500);
+    await page.screenshot({ path: '/private/tmp/stellar-weather-calendar-' + engine + '.png' });
+    await page.getByRole('button', { name: 'Weather Overlay' }).click();
+    assert.equal(await page.locator('.cal-weather-band').count(), 0);
+    assert.equal(await rainEvent.getAttribute('data-weather'), null);
+    await page.getByRole('button', { name: 'Weather Overlay' }).click();
+    await page.locator('.cal-weather-band[data-weather=rain]').first().waitFor({ state: 'attached' });
     assert.equal(await page.locator('.cal-day-column[data-day="2026-11-17"] .is-suggestion').count(), 3);
+    const picker = page.locator('#cal-plan-task');
+    assert.equal(await picker.locator('option[value=all]').textContent(), 'All Tasks');
+    await picker.selectOption('all');
+    assert.equal(await page.locator('.cal-day-column[data-day="2026-11-17"] .is-suggestion').count(), 1);
+    await picker.selectOption('1');
+    await picker.evaluate(select => select.add(new Option('A long task name that should never cover the select chevron', 'long-fixture')));
+    await picker.selectOption('long-fixture');
+    assert.match(await picker.getAttribute('title'), /long task name/);
+    for (const [width, height] of mobile ? [[390, 844]] : [[1280, 900], [1024, 640], [856, 828], [600, 760]]) {
+      await page.setViewportSize({ width, height });
+      const geometry = await picker.evaluate(select => {
+        const control = select.getBoundingClientRect(), icon = select.nextElementSibling.getBoundingClientRect();
+        return { delta: Math.abs(control.top + control.height / 2 - icon.top - icon.height / 2),
+          inset: control.right - icon.right, scroll: document.documentElement.scrollWidth,
+          viewport: document.documentElement.clientWidth };
+      });
+      assert(geometry.delta <= 1, 'Calendar picker chevron is vertically centered');
+      assert(geometry.inset >= 10 && geometry.inset <= 14, 'Chevron remains within the control');
+      assert(geometry.scroll <= geometry.viewport + 1, 'Calendar has no page-level horizontal overflow');
+    }
+    await picker.selectOption('1');
+    if (!mobile) await page.setViewportSize({ width: 1440, height: 1000 });
+
     assert.equal(mutations.length, 0, 'Recommendations do not write any reservations');
     wetToday = true;
     await page.clock.fastForward(16 * 60000);
@@ -71,7 +111,19 @@ async function check(engine, mobile) {
     assert.equal(stored.filter(row => row.kind === 'task').length, 1);
     assert.equal(Date.parse(stored.at(-1).ends_at) - Date.parse(stored.at(-1).starts_at), 600000);
     assert.equal(await page.locator(`.cal-day-column[data-day="${today}"] .is-suggestion`).count(), 0);
-    await page.locator('.cal-event[data-kind=task]').first().click();
+    runWeatherChanged = true;
+    await page.getByRole('button', { name: 'Refresh forecast', exact: true }).click();
+    await page.locator('.cal-event.is-weather-risk').first().waitFor();
+    const alternative = page.locator('.cal-event.is-replacement').first();
+    await alternative.waitFor();
+    await alternative.click();
+    await run.getByRole('button', { name: 'Move Run' }).click();
+    await run.waitFor({ state: 'hidden' });
+    assert.equal(stored.filter(row => row.kind === 'task').length, 1, 'Rescheduling updates the original event');
+    assert(Date.parse(stored.find(row => row.kind === 'task').starts_at) / 1000 >= hour(11));
+    runWeatherChanged = false;
+    await page.getByRole('button', { name: 'Refresh forecast', exact: true }).click();
+        await page.locator('.cal-event[data-kind=task]').first().click();
     const editor = page.getByRole('dialog', { name: 'Edit event' });
     await editor.getByLabel('Start', { exact: true }).fill('10:15');
     await editor.getByRole('button', { name: 'Save event' }).click();

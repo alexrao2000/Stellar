@@ -61,11 +61,13 @@ daily entries and a seven-day average.
 | `/tasks` | Tasks, planning rules, calendar connections, notifications, and appearance |
 | `/docs` | Generated API documentation |
 
-Ask Chat about your daily tasks, calendar, metrics, or stars. Chat can create,
-edit, stop or resume daily tasks, log outcomes and measurements, manage
-Constellations stars, reminders and dependencies, or propose a calendar booking.
-Review each proposal and choose **Apply change** to save it. The chat button at
-the bottom of other views opens the same conversations in a smaller window.
+Ask Chat about daily tasks, Constellations, calendar availability, weather, or
+metrics. Chat can draft several linked changes, including creating a project
+with dependencies, editing daily tasks, changing planning rules, managing events,
+and annotating graphs. Apply each change or approve a complete plan once.
+Calendar displays an hourly weather overlay and offers an all-task agenda with
+non-overlapping slots. When conditions change, affected bookings show alternative
+times for review. The chat button opens the same conversations in a smaller window.
 
 Task outcomes include done, incomplete, unreported, and don’t know. Optional tasks
 start unreported and sit outside the required daily target. Completing an optional

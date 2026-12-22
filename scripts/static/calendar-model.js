@@ -153,6 +153,41 @@ export function eventLayout(items, day, timeZone, hourHeight = 76) {
   return [...cards, ...callouts];
 }
 
+export function windowWeather(forecast, start, end, rule) {
+  const needsWeather = rule.weather !== 'any' || rule.daylight_only;
+  if (!needsWeather) return { suitable: true, rain: null, gust: null, feels: null, sun: 0 };
+  if (!forecast) return { suitable: null };
+  const duration = end - start;
+  const intervals = forecast.intervals;
+  let low = 0, high = intervals.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (intervals[middle].end <= start) low = middle + 1;
+    else high = middle;
+  }
+  const hours = [];
+  for (let i = low; i < intervals.length && intervals[i].start < end; i++) hours.push(intervals[i]);
+  if (hours.reduce((sum, hour) => sum + Math.min(end, hour.end) - Math.max(start, hour.start), 0) !== duration)
+    return { suitable: null };
+  if (rule.daylight_only) {
+    const solar = forecast.days.findLast(day => day.time <= start);
+    if (!solar || !Number.isFinite(solar.sunrise) || !Number.isFinite(solar.sunset)) return { suitable: null };
+    if (start < solar.sunrise || end > solar.sunset) return { suitable: false };
+  }
+  if (rule.weather !== 'any') {
+    if (!hours.every(hour => hour.known)) return { suitable: null };
+    if (!hours.every(hour => !hour.blocked && hour.rain <= rule.max_rain_percent &&
+        hour.precipitation <= .1 && hour.gust <= rule.max_wind_kph &&
+        hour.minFeels >= rule.min_temperature_c && hour.maxFeels <= rule.max_temperature_c)) return { suitable: false };
+  }
+  const sun = hours.reduce((sum, hour) => sum + (Math.min(end, hour.end) - Math.max(start, hour.start)) *
+    (Number.isFinite(hour.sunshine) ? hour.sunshine / 3600 : 0), 0) / duration;
+  if (rule.weather === 'sunny' && sun < .35) return { suitable: false };
+  return { suitable: true, sun, rain: Math.max(...hours.map(hour => hour.rain)),
+    gust: Math.max(...hours.map(hour => hour.gust)),
+    feels: hours.reduce((sum, hour) => sum + hour.minFeels + hour.maxFeels, 0) / (hours.length * 2) };
+}
+
 export function taskSuggestions(forecast, { task, days, events, records = {}, timeZone, now }) {
   const rule = task.rule, duration = taskDurationSeconds(rule);
   const busy = events.filter(event => event.blocks_time !== false).map(interval);
@@ -176,21 +211,8 @@ export function taskSuggestions(forecast, { task, days, events, records = {}, ti
       const end = start + duration;
       if (Number.isFinite(deadline) && end > deadline) continue;
       if (busy.some(event => overlaps({ start: start - rule.buffer_minutes * 60, end: end + rule.buffer_minutes * 60 }, event))) continue;
-      let rain = null, gust = null, feels = null, sun = 0;
-      if (needsWeather) {
-        const hours = forecast.intervals.filter(hour => hour.end > start && hour.start < end);
-        if (hours.reduce((sum, hour) => sum + Math.min(end, hour.end) - Math.max(start, hour.start), 0) !== duration) continue;
-        if (rule.daylight_only) {
-          const solar = forecast.days.find(d => d.key === dayKeyFor(forecast.timezone)(start));
-          if (!solar || !Number.isFinite(solar.sunrise) || !Number.isFinite(solar.sunset) || start < solar.sunrise || end > solar.sunset) continue;
-        }
-        if (rule.weather !== 'any' && !hours.every(hour => hour.known && !hour.blocked && hour.rain <= rule.max_rain_percent &&
-          hour.precipitation <= .1 && hour.gust <= rule.max_wind_kph && hour.minFeels >= rule.min_temperature_c && hour.maxFeels <= rule.max_temperature_c)) continue;
-        sun = hours.reduce((sum, hour) => sum + (Math.min(end, hour.end) - Math.max(start, hour.start)) * (Number.isFinite(hour.sunshine) ? hour.sunshine / 3600 : 0), 0) / duration;
-        if (rule.weather === 'sunny' && sun < .35) continue;
-        rain = Math.max(...hours.map(h => h.rain)); gust = Math.max(...hours.map(h => h.gust));
-        feels = hours.reduce((sum, h) => sum + h.minFeels + h.maxFeels, 0) / (hours.length * 2);
-      }
+      const { suitable, rain, gust, feels, sun } = windowWeather(forecast, start, end, rule);
+      if (!suitable) continue;
       const score = needsWeather && rule.weather !== 'any' ? sun * 35 - rain * 1.5 - gust * .3 - Math.abs(feels - 15) * .8 : 0;
       candidates.push({ day, start, end, rain, gust, feels, sun, score, taskTitle: row.title, taskSeriesId: task.series_id });
     }
@@ -204,4 +226,71 @@ export function taskSuggestions(forecast, { task, days, events, records = {}, ti
     return { day, slots: chosen.map((slot, i) => ({ ...slot, rank: i + 1 })).sort((a, b) => a.start - b.start),
       reason: needsWeather ? 'No free slot meets this task’s time and weather settings' : 'No free slot within this task’s allowed hours' };
   });
+}
+
+/* A day agenda offers one non-overlapping slot per eligible task. Required
+   tasks and earlier deadlines are scheduled first, and each selected interval
+   becomes busy before considering the next. Existing events remain in place. */
+export function taskAgendaSuggestions(forecast, { tasks, days, events, records, timeZone, now }) {
+  const busy = [...events];
+  return days.map(day => {
+    const rows = records[day] || [];
+    const candidates = tasks.filter(task => task.rule.enabled).map(task => ({
+      task, row: rows.find(row => row.series_id != null && String(row.series_id) === String(task.series_id)) ||
+        rows.find(row => (task.titles || [task.title]).includes(row.title)),
+    })).filter(({ row }) => row && !row.is_completed);
+    const due = row => Date.parse(row.deadline_at || row.report_due_at) || Infinity;
+    candidates.sort((a, b) => Number(!!a.row.optional) - Number(!!b.row.optional) ||
+      due(a.row) - due(b.row) || taskDurationSeconds(b.task.rule) - taskDurationSeconds(a.task.rule) ||
+      a.task.title.localeCompare(b.task.title));
+    const slots = [], missed = [];
+    for (const { task } of candidates) {
+      const result = taskSuggestions(forecast, { task, days: [day], events: busy, records, timeZone, now })[0];
+      const slot = result.slots.find(slot => slot.rank === 1);
+      if (!slot) {
+        if (result.reason !== 'Task scheduled' && result.reason !== 'Task recorded' && result.reason !== 'Not scheduled this day') missed.push(task.title);
+        continue;
+      }
+      slots.push(slot);
+      const padding = task.rule.buffer_minutes * 60;
+      busy.push({ starts_at: new Date((slot.start - padding) * 1000).toISOString(),
+        ends_at: new Date((slot.end + padding) * 1000).toISOString() });
+    }
+    return { day, slots: slots.sort((a, b) => a.start - b.start), missed,
+      reason: missed.length ? missed.length + ' task' + (missed.length === 1 ? '' : 's') + ' could not be scheduled' : 'No remaining planned tasks' };
+  });
+}
+
+/* Keep existing bookings unless the user selects an alternative. Both Calendar
+   and chat use the same forecast/conflict checks, and replacements preserve
+   the original event identity and version for the eventual write. */
+export function addReplacementSuggestions(forecast, { plans, tasks, events, records, timeZone, now, onePerEvent }) {
+  const busy = [...events];
+  if (onePerEvent) for (const plan of plans) for (const slot of plan.slots) {
+    busy.push({ starts_at: new Date(slot.start * 1000).toISOString(), ends_at: new Date(slot.end * 1000).toISOString() });
+  }
+  const key = dayKeyFor(timeZone);
+  for (const event of events) {
+    const time = interval(event);
+    if (!['task', 'run'].includes(event.kind) || event.read_only || event.all_day || time.start <= now) continue;
+    const task = tasks.find(task => String(task.series_id) === String(event.task_series_id) ||
+      (task.titles || [task.title]).includes(event.task_title));
+    if (!task?.rule.enabled || !event.updated_at) continue;
+    const day = key(time.start), plan = plans.find(plan => plan.day === day);
+    if (!plan) continue;
+    const conflict = events.some(other => other.id !== event.id && other.blocks_time !== false && overlaps(time, interval(other)));
+    if (!conflict && windowWeather(forecast, time.start, time.end, task.rule).suitable !== false) continue;
+    const result = taskSuggestions(forecast, { task, days: [day], records, timeZone, now,
+      events: busy.filter(other => other.id !== event.id) })[0];
+    const candidates = result.slots.filter(slot => slot.start !== time.start);
+    const choices = onePerEvent ? candidates.sort((a, b) => a.rank - b.rank).slice(0, 1) : candidates;
+    for (const slot of choices) {
+      plan.slots.push({ ...slot, replacementId: event.id, replacementVersion: event.updated_at,
+        replacement: { event_id: event.id, title: event.title, day, version: event.updated_at, source: event.source || null,
+          calendar_label: event.calendar_label || null, has_guests: !!event.has_guests } });
+      if (onePerEvent) busy.push({ starts_at: new Date(slot.start * 1000).toISOString(), ends_at: new Date(slot.end * 1000).toISOString() });
+    }
+    plan.slots.sort((a, b) => a.start - b.start);
+  }
+  return plans;
 }

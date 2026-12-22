@@ -117,6 +117,22 @@ def fixture_read(_request, args, place=None):
                 if args.get('include_resolved') else [],
                 'dependencies': [{'before_id': 1, 'after_id': 2}, {'before_id': 2, 'after_id': 3}],
                 'truncated': False}
+    if area == 'calendar_events':
+        return {'events': [{'id': '00000000-0000-0000-0000-000000000021', 'title': 'Library Meeting',
+            'starts_at': '2026-12-04T09:00:00-08:00', 'ends_at': '2026-12-04T10:00:00-08:00',
+            'updated_at': '2026-12-03T18:00:00Z', 'source': None, 'notes': 'Bring the book',
+            'has_guests': False, 'kind': 'event', 'all_day': False},
+            {'id': '00000000-0000-0000-0000-000000000022', 'title': 'Run', 'task_series_id': 1,
+            'task_title': 'Run', 'starts_at': '2026-12-04T14:00:00-08:00', 'ends_at': '2026-12-04T14:10:00-08:00',
+            'updated_at': '2026-12-03T18:00:00Z', 'source': None, 'kind': 'task', 'all_day': False}],
+            'connected_calendars_checked': True, 'truncated': False}
+    if area == 'metric_catalog':
+        return {'modules': [{'id': 'weight', 'label': 'Weight', 'kind': 'weight'}]}
+    if area == 'metric_notes':
+        return {'metric': 'weight', 'annotations': [], 'truncated': False}
+    if area == 'task_planning':
+        return {'tasks': [{'series_id': 44, 'title': 'Night Reading', 'updated_at': '2026-12-03T18:00:00Z',
+                           'rule': {'enabled': True, 'duration_minutes': 15, 'weather': 'any'}}]}
     if area == 'task_settings':
         return {'tasks': [{'id': 44, 'series_id': 44, 'title': 'Night Reading', 'optional': False,
                            'deadline_minutes': 1380, 'starts_on': '2026-01-01', 'ends_on': None, 'stopped': False}],
@@ -149,11 +165,23 @@ def estimated_cost(calls):
 
 def action_keys(actions):
     normalized = []
-    for action in actions:
-        fields = {key: value for key, value in action.items() if key != 'id'}
-        for key in ('starts_at', 'ends_at', 'at', 'remind_at', 'expected_resolved_at'):
-            if fields.get(key) is not None:
+    refs = {action['reference']: action['title'] for action in actions if action.get('reference')}
+    for action in chat.Actions.validate_python(actions):
+        fields = action.model_dump(mode='json')
+        fields.pop('id', None)
+        for key in ('reference', 'before_ref', 'after_ref'):
+            if fields.get(key):
+                fields[key] = refs.get(fields[key], fields[key])
+        for key in ('reference', 'before_ref', 'after_ref', 'before_id', 'after_id'):
+            if fields.get(key) is None:
+                fields.pop(key, None)
+        for key in ('starts_at', 'ends_at', 'at', 'remind_at', 'expected_resolved_at', 'expected_version', 'version'):
+            if fields.get(key) is not None and ('T' in str(fields[key])):
                 fields[key] = datetime.fromisoformat(fields[key]).astimezone(timezone.utc).isoformat()
+        if fields.get('kind') == 'calendar_edit':
+            for key in ('starts_at', 'ends_at'):
+                if key in fields['changes']:
+                    fields['changes'][key] = datetime.fromisoformat(fields['changes'][key]).astimezone(timezone.utc).isoformat()
         normalized.append(json.dumps(fields, sort_keys=True))
     return sorted(normalized)
 

@@ -1,20 +1,21 @@
 <title>Calendar · Stellar</title>
-<link rel="stylesheet" href="/app-assets/calendar.css?v=7">
+<link rel="stylesheet" href="/app-assets/calendar.css?v=8">
 <link rel="stylesheet" href="/app-assets/calendar-settings.css?v=3">
 <main class="wrap calendar-app">
-  <header class="cal-heading"><div><p class="eyebrow">✦ Stellar</p><h1>Calendar</h1><p class="cal-sub">Make room for what matters.</p></div>
-    <div class="cal-setting-actions"><button class="cal-button" id="cal-connections">Calendars</button><button class="cal-button cal-primary" id="cal-add">＋ Add event</button></div></header>
+  <header class="cal-heading"><div><p class="eyebrow">✦ Stellar</p><h1>Calendar</h1></div>
+    <div class="cal-setting-actions"><button class="cal-button" id="cal-connections">Calendars</button><button class="cal-button cal-primary" id="cal-add">＋ Add Event</button></div></header>
   <section class="cal-weather-strip" aria-label="Task planner">
-    <div class="cal-weather-copy"><span class="cal-orbit" aria-hidden="true">✧</span><div><strong>A little room, well timed</strong>
+    <div class="cal-weather-copy"><span class="cal-orbit" aria-hidden="true">✧</span><div><strong>Task Planning</strong>
       <p id="cal-weather-status" role="status">Choose tasks to plan in Settings.</p></div></div>
-    <div class="cal-weather-actions"><label class="cal-task-picker"><span class="cal-sr">Task to plan</span><select id="cal-plan-task" aria-label="Task to plan"><option value="">Loading tasks…</option></select></label><button class="cal-button" id="cal-location">Choose city</button><button class="cal-button cal-icon-button" id="cal-weather-retry" aria-label="Refresh forecast" title="Refresh forecast">↻</button></div>
+    <div class="cal-weather-actions"><label class="cal-task-picker"><span class="cal-sr">Task to plan</span><select id="cal-plan-task" aria-label="Task to plan"><option value="">Loading tasks…</option></select><svg class="cal-picker-chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></label><button class="cal-button" id="cal-location">Choose city</button><button class="cal-button cal-icon-button" id="cal-weather-retry" aria-label="Refresh forecast" title="Refresh forecast">↻</button></div>
   </section>
   <div class="cal-toolbar"><div class="cal-date-controls"><button class="cal-button cal-icon-button" id="cal-prev" aria-label="Previous period">←</button>
     <button class="cal-button" id="cal-today">Today</button><button class="cal-button cal-icon-button" id="cal-next" aria-label="Next period">→</button>
     <label class="cal-date-label"><span class="cal-sr">Choose date</span><input type="date" id="cal-date"></label></div>
     <h2 id="cal-period"></h2><div class="cal-view" role="group" aria-label="Calendar view"><button data-cal-view="day">Day</button><button data-cal-view="week">Week</button></div></div>
-  <div class="cal-meta"><span id="cal-timezone"></span><span class="cal-legend"><i></i> Suggested task <span>· Click a slot to reserve it</span></span>
-    <button class="cal-link" id="cal-options">Planner settings</button></div>
+  <div class="cal-meta"><span id="cal-timezone"></span><span class="cal-legend"><i></i> Suggested Task</span><button class="cal-weather-toggle" id="cal-weather-toggle" type="button" aria-pressed="true">Weather Overlay</button>
+    <button class="cal-link" id="cal-options">Planner Settings</button></div>
+  <div id="cal-weather-legend" class="cal-weather-legend" aria-label="Forecast conditions"></div>
   <div id="cal-preferences" class="cal-preferences" hidden><p>Task duration, allowed hours and weather requirements are configured per task in <a href="/tasks#task-planning-card">Settings → Tasks → Plan</a>.</p></div>
   <p id="cal-status" class="cal-status" role="status"></p>
   <section class="cal-board" aria-label="Calendar"><div id="cal-day-heads" class="cal-day-heads"></div><div id="cal-mobile-all-day" class="cal-mobile-all-day"></div><div class="cal-scroll" id="cal-scroll"><div id="cal-grid" class="cal-grid"></div></div></section>
@@ -41,4 +42,4 @@
     <p id="cal-city-status" role="status"></p><div id="cal-city-results" class="cal-city-list"></div></dialog>
 </main>
 <script id="calendar-boot" type="application/json">__BOOTSTRAP__</script>
-<script type="module" src="/app-assets/calendar.js?v=10"></script>
+<script type="module" src="/app-assets/calendar.js?v=11"></script>

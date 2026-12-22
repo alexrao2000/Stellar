@@ -68,9 +68,11 @@ async function check(engine, mobile) {
     const miniReply = 'This reply was sent from mini chat.';
     const miniResponse = new Promise(resolve => { releaseMini = resolve; });
     const bookings = [], ruleWrites = [], managementWrites = [];
-    const managementPrompt = 'Create a one-time star called Collect Parcel, and rename Read to Read Books.';
+    const managementPrompt = 'Create Collect Parcel and Return Parcel, link them, then rename Read to Read Books.';
     const managementActions = [
-      { id: 'star-fixture', kind: 'star_create', title: 'Collect Parcel', notes: 'Bring ID', remind_at: null },
+      { id: 'star-fixture', kind: 'star_create', title: 'Collect Parcel', notes: 'Bring ID', remind_at: null, reference: 'collect' },
+      { id: 'star-return', kind: 'star_create', title: 'Return Parcel', reference: 'return' },
+      { id: 'star-link', kind: 'star_link', before_ref: 'collect', before_title: 'Collect Parcel', after_ref: 'return', after_title: 'Return Parcel', linked: true },
       { id: 'task-fixture', kind: 'task_edit', series_id: 42, title: 'Read', changes: { title: 'Read Books' }, from_day: '2026-11-16' },
     ];
     let ruleVersion = '2026-11-15T12:00:00Z';
@@ -128,8 +130,8 @@ async function check(engine, mobile) {
         } });
       }
       if (url.pathname === '/api/chat/manage') {
-        managementWrites.push(route.request().postDataJSON());
-        return route.fulfill({ json: { ok: true } });
+        const action = route.request().postDataJSON(); managementWrites.push(action);
+        return route.fulfill({ json: action.kind === 'star_create' ? { id: action.reference === 'collect' ? 101 : 102 } : { ok: true } });
       }
       if (url.pathname.startsWith('/api/')) {
         if (url.pathname === '/api/pool') return route.fulfill({ json: { tasks: [], edges: [] } });
@@ -504,12 +506,20 @@ async function check(engine, mobile) {
     await starCard.waitFor();
     await taskCard.waitFor();
     assert.equal(managementWrites.length, 0, 'Drafting does not change data');
-    await starCard.getByRole('button', { name: 'Apply change' }).click();
-    await starCard.getByText('Applied', { exact: true }).waitFor();
-    assert.deepEqual(managementWrites[0], managementActions[0]);
-    await taskCard.getByRole('button', { name: 'Apply change' }).click();
+    const approval = page.locator('.chat-action-group').last();
+    await approval.scrollIntoViewIfNeeded();
+    const box = await approval.boundingBox();
+    assert(box.x >= 0 && box.x + box.width <= (await page.evaluate(() => innerWidth)) + 1);
+    await page.screenshot({ path: '/private/tmp/stellar-agent-plan-' + engine + '.png' });
+    await page.getByRole('button', { name: 'Apply All 4 Changes' }).click();
     await taskCard.getByText('Applied', { exact: true }).waitFor();
+    assert.equal(managementWrites.length, 4, 'A single approval executes the ordered plan');
+    assert.deepEqual(managementWrites[0], managementActions[0]);
     assert.deepEqual(managementWrites[1], managementActions[1]);
+    assert.equal(managementWrites[2].before_id, 101);
+    assert.equal(managementWrites[2].after_id, 102);
+    assert.deepEqual(managementWrites[3], managementActions[3]);
+    assert.equal(await page.locator('.chat-action').filter({ hasText: 'Applied' }).count(), 4);
     assert.deepEqual(errors, []);
     console.log(`${engine}: chat, planning rules, calendar booking and mini chat passed`);
   } finally {
