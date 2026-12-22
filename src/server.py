@@ -2455,12 +2455,23 @@ def api_pool_rename(task_id: int, body: StarRename) -> dict:
 
 
 @app.post("/api/pool/task")
-def api_pool_add(title: str, x: float = 0.5, y: float = 0.5, notes: str | None = None) -> dict:
+def api_pool_add(title: str, x: float = 0.5, y: float = 0.5, notes: str | None = None,
+                 remind_at: datetime | None = None, auto_place: bool = False) -> dict:
     title = _pool_title(title)
+    now = datetime.now(timezone.utc)
+    if remind_at is not None and (remind_at.tzinfo is None or remind_at <= now):
+        raise HTTPException(400, "Choose a future reminder time with a time zone")
+    if auto_place:
+        opened = _pool_state(fresh=True)["tasks"]
+        if opened:
+            candidates = [(i / 10, j / 10) for i in range(1, 10) for j in range(1, 10)]
+            x, y = max(candidates, key=lambda point: min(
+                (point[0] - star["x"]) ** 2 + (point[1] - star["y"]) ** 2 for star in opened
+            ))
     created = _sb().table("pool_tasks").insert({
         "title": title, "notes": notes,
         "x": _clamp01(x), "y": _clamp01(y),
-        "remind_at": (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat(),
+        "remind_at": (remind_at or now + timedelta(hours=24)).isoformat(),
     }).execute().data or []
     if not created:
         raise HTTPException(500, "insert returned nothing")

@@ -1,5 +1,6 @@
 """Constellations refresh shared state and update individual star fields."""
 import json
+from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -102,3 +103,34 @@ def test_undo_matches_the_specific_resolution_and_returns_resumed_age(monkeypatc
     assert undone.json()["age_started_at"] == resumed
     assert row["age_started_at"] == resumed
     assert row["created_at"] == "2026-08-24T12:00:00+00:00"
+
+
+def test_reviewed_star_creation_uses_requested_reminder_and_free_position(monkeypatch):
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setattr(server, "_pool_fetch", lambda: {"tasks": [{"id": 1, "x": .5, "y": .5}], "edges": []})
+    reminder = datetime.now(timezone.utc) + timedelta(days=1, hours=2)
+    writes = []
+
+    def database(request):
+        assert request.method == "POST"
+        body = json.loads(request.content)
+        writes.append(body)
+        return httpx.Response(200, json=[{"id": 2, **body}])
+
+    with httpx.Client(transport=httpx.MockTransport(database)) as http:
+        monkeypatch.setattr(postgrest, "_http", lambda: http)
+        monkeypatch.setattr(server, "_sb", lambda: postgrest.Client("https://database.invalid", "test"))
+        monkeypatch.setattr(server, "_cache", {})
+        client = TestClient(server.app)
+        action = {"kind": "star_create", "title": "Collect parcel", "notes": "Bring ID",
+                  "remind_at": reminder.isoformat()}
+        expired = client.post("/api/chat/manage", json={**action, "remind_at": "2020-01-01T00:00:00Z"})
+        assert expired.status_code == 400 and not writes
+        result = client.post("/api/chat/manage", json=action)
+        assert result.status_code == 200, result.text
+
+    created = writes[0]
+    assert created["title"] == "Collect parcel" and created["notes"] == "Bring ID"
+    assert datetime.fromisoformat(created["remind_at"]) == reminder
+    assert (created["x"], created["y"]) != (.5, .5)

@@ -558,3 +558,64 @@ def test_chat_reports_calendar_write_failures_and_caps_events(monkeypatch):
 def test_calendar_events_reject_invalid_times(event):
     with pytest.raises(ValidationError):
         chat.NewEvent.model_validate({'title': 'Dentist', **event})
+
+
+
+@pytest.mark.parametrize('action, expected', [
+    ({'kind': 'star_create', 'title': 'Collect parcel', 'remind_at': '2026-12-22T17:00:00-08:00'}, 'star_create'),
+    ({'kind': 'star_rename', 'star_id': 4, 'title': 'Collect parcel', 'new_title': 'Collect package'}, 'star_rename'),
+    ({'kind': 'star_note', 'star_id': 4, 'title': 'Collect parcel', 'notes': 'Bring ID'}, 'star_note'),
+    ({'kind': 'star_resolve', 'star_id': 4, 'title': 'Collect parcel', 'done': True}, 'star_resolve'),
+    ({'kind': 'star_resolve', 'star_id': 4, 'title': 'Collect parcel', 'done': False,
+      'expected_resolved_at': '2026-12-21T18:00:00Z'}, 'star_resolve'),
+    ({'kind': 'star_link', 'before_id': 4, 'before_title': 'Collect parcel', 'after_id': 8,
+      'after_title': 'Return parcel', 'linked': True}, 'star_link'),
+    ({'kind': 'star_reminder', 'star_id': 4, 'title': 'Collect parcel', 'at': None}, 'star_reminder'),
+    ({'kind': 'task_edit', 'series_id': 12, 'title': 'Read', 'changes': {'deadline_minutes': None}}, 'task_edit'),
+    ({'kind': 'task_stop', 'series_id': 12, 'title': 'Read', 'last_day': '2026-12-31'}, 'task_stop'),
+    ({'kind': 'task_resume', 'series_id': 12, 'title': 'Read'}, 'task_resume'),
+])
+def test_management_review_action_schema(action, expected):
+    validated = chat.Actions.validate_python([action])[0]
+    result = validated.model_dump(mode='json')
+    assert result['kind'] == expected
+    if expected == 'task_edit':
+        assert result['changes'] == {'deadline_minutes': None}
+
+
+def test_manage_checks_target_before_using_existing_handlers(monkeypatch):
+    monkeypatch.setenv('AUTH_ENABLED', 'false')
+    monkeypatch.delenv('VERCEL', raising=False)
+    monkeypatch.setattr(server, '_pool_state', lambda **kwargs: {
+        'tasks': [{'id': 4, 'title': 'Collect parcel'}, {'id': 8, 'title': 'Return parcel'}], 'edges': []})
+    monkeypatch.setattr(server, 'api_task_settings', lambda: {'tasks': [{'id': 12, 'title': 'Read'}]})
+    calls = []
+    monkeypatch.setattr(server, 'api_pool_link', lambda before, after: calls.append(('link', before, after)) or {'ok': True})
+    monkeypatch.setattr(server, 'api_change_task', lambda series, body: calls.append(
+        ('edit', series, body.model_dump(exclude_unset=True))) or {'ok': True})
+    with TestClient(server.app) as client:
+        link = {'kind': 'star_link', 'before_id': 4, 'before_title': 'Collect parcel',
+                'after_id': 8, 'after_title': 'Return parcel'}
+        assert client.post('/api/chat/manage', json={**link, 'after_title': 'Wrong star'}).status_code == 409
+        assert calls == []
+        assert client.post('/api/chat/manage', json=link).status_code == 200
+        assert calls[-1] == ('link', 4, 8)
+        edit = {'kind': 'task_edit', 'series_id': 12, 'title': 'Read', 'from_day': '2026-12-21',
+                'changes': {'optional': True}}
+        assert client.post('/api/chat/manage', json=edit).status_code == 200
+        assert calls[-1] == ('edit', 12, {'optional': True, 'from_day': '2026-12-21'})
+        assert client.post('/api/chat/manage', json={**edit, 'changes': {}}).status_code == 422
+
+
+def test_constellations_read_can_find_resolved_star_and_reminder(monkeypatch):
+    def pool(response, resolved=False):
+        assert resolved is True
+        return {'tasks': [{'id': 4, 'title': 'Collect parcel', 'notes': 'Bring ID',
+                           'resolved_at': '2026-12-21T18:00:00Z'},
+                          {'id': 8, 'title': 'Return parcel', 'remind_at': '2026-12-22T18:00:00Z'}],
+                'edges': [{'before_id': 4, 'after_id': 8}]}
+    monkeypatch.setattr(server, 'api_pool', pool)
+    data = chat._read(object(), {'area': 'constellations', 'include_resolved': True, 'title': 'Collect parcel'})
+    assert data['resolved_stars'][0]['notes'] == 'Bring ID'
+    assert data['open_stars'][0]['remind_at'] == '2026-12-22T18:00:00Z'
+    assert data['dependencies'] == [{'before_id': 4, 'after_id': 8}]

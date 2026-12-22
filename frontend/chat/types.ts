@@ -14,6 +14,16 @@ export type Proposal = { id: string; result?: 'Applied' | 'Dismissed' } & (
   | { kind: 'reserve'; title: string; series_id: number; starts_at: string; ends_at: string }
   | { kind: 'weight'; day: string; lbs: number }
   | { kind: 'wake'; day: string; time: string }
+  | { kind: 'star_create'; title: string; notes?: string | null; remind_at?: string | null }
+  | { kind: 'star_rename'; star_id: number; title: string; new_title: string }
+  | { kind: 'star_note'; star_id: number; title: string; notes: string }
+  | { kind: 'star_resolve'; star_id: number; title: string; done: boolean; expected_resolved_at?: string | null }
+  | { kind: 'star_reminder'; star_id: number; title: string; at: string | null }
+  | { kind: 'star_link'; before_id: number; before_title: string; after_id: number; after_title: string; linked: boolean }
+  | { kind: 'task_edit'; series_id: number; title: string; from_day?: string | null;
+      changes: { title?: string; optional?: boolean; deadline_minutes?: number | null } }
+  | { kind: 'task_stop'; series_id: number; title: string; last_day: string }
+  | { kind: 'task_resume'; series_id: number; title: string }
 );
 
 export interface PlanningRule {

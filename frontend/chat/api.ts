@@ -86,6 +86,16 @@ export function writeProposal(action: Proposal) {
       return write('/api/day/' + encodeURIComponent(action.day) + '/weight?' + new URLSearchParams({ lbs: String(action.lbs) }), {});
     case 'wake':
       return write('/api/day/' + encodeURIComponent(action.day) + '/wake?' + new URLSearchParams({ time: action.time }), {});
+    case 'star_create':
+    case 'star_rename':
+    case 'star_note':
+    case 'star_resolve':
+    case 'star_reminder':
+    case 'star_link':
+    case 'task_edit':
+    case 'task_stop':
+    case 'task_resume':
+      return write('/api/chat/manage', action);
     default:
       throw new Error('This change is unavailable.');
   }

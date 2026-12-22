@@ -111,9 +111,15 @@ def fixture_read(_request, args, place=None):
         return {'weight_lbs': [row for row in weights if floor <= row['d'] <= day],
                 'wake_times': []}
     if area == 'constellations':
-        return {'open_stars': [{'id': index, 'title': name, 'created_at': '2026-11-23T16:00:00Z'}
+        return {'open_stars': [{'id': index, 'title': name, 'created_at': '2026-11-23T16:00:00Z', 'notes': '', 'resolved_at': None}
                                for index, name in enumerate(['Collect Receipts', 'Review Packet', 'Send Packet'], 1)],
+                'resolved_stars': [{'id': 9, 'title': 'Mail Package', 'resolved_at': '2026-12-03T19:30:00Z'}]
+                if args.get('include_resolved') else [],
                 'dependencies': [{'before_id': 1, 'after_id': 2}, {'before_id': 2, 'after_id': 3}],
+                'truncated': False}
+    if area == 'task_settings':
+        return {'tasks': [{'id': 44, 'series_id': 44, 'title': 'Night Reading', 'optional': False,
+                           'deadline_minutes': 1380, 'starts_on': '2026-01-01', 'ends_on': None, 'stopped': False}],
                 'truncated': False}
     raise AssertionError(f'Unexpected fixture area {area!r}')
 
@@ -145,8 +151,8 @@ def action_keys(actions):
     normalized = []
     for action in actions:
         fields = {key: value for key, value in action.items() if key != 'id'}
-        for key in ('starts_at', 'ends_at'):
-            if key in fields:
+        for key in ('starts_at', 'ends_at', 'at', 'remind_at', 'expected_resolved_at'):
+            if fields.get(key) is not None:
                 fields[key] = datetime.fromisoformat(fields[key]).astimezone(timezone.utc).isoformat()
         normalized.append(json.dumps(fields, sort_keys=True))
     return sorted(normalized)

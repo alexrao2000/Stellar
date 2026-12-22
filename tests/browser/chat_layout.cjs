@@ -67,7 +67,12 @@ async function check(engine, mobile) {
     const miniPrompt = 'Keep this reply running when I return to Chat.';
     const miniReply = 'This reply was sent from mini chat.';
     const miniResponse = new Promise(resolve => { releaseMini = resolve; });
-    const bookings = [], ruleWrites = [];
+    const bookings = [], ruleWrites = [], managementWrites = [];
+    const managementPrompt = 'Create a one-time star called Collect Parcel, and rename Read to Read Books.';
+    const managementActions = [
+      { id: 'star-fixture', kind: 'star_create', title: 'Collect Parcel', notes: 'Bring ID', remind_at: null },
+      { id: 'task-fixture', kind: 'task_edit', series_id: 42, title: 'Read', changes: { title: 'Read Books' }, from_day: '2026-11-16' },
+    ];
     let ruleVersion = '2026-11-15T12:00:00Z';
     let rule = { enabled: false, duration_minutes: 15, earliest: 480, latest: 780, weather: 'any', daylight_only: false,
       buffer_minutes: 0, max_rain_percent: 30, max_wind_kph: 40, min_temperature_c: 2.2222222222222223, max_temperature_c: 30 };
@@ -111,6 +116,8 @@ async function check(engine, mobile) {
           failNext = false;
           return route.fulfill({ status: 503, json: { detail: 'Try again in a moment.' } });
         }
+        if (sends.at(-1).messages.at(-1).content === managementPrompt)
+          return route.fulfill({ json: { text: 'Review these changes.', actions: managementActions } });
         if (sends.at(-1).messages.at(-1).content === planPrompt) return route.fulfill({ json: {
           text: '', actions: [], plan: { task: 'Run', duration_seconds: 600, start: null, days: 7, outdoor: true,
             constraints: { earliest: 510, buffer_minutes: 5 } },
@@ -119,6 +126,10 @@ async function check(engine, mobile) {
         return route.fulfill({ json: { text: formattedReply, actions: [],
           ...(chosen === 'auto' ? { route: { model: 'gpt-6-luna', effort: 'low' } } : {}),
         } });
+      }
+      if (url.pathname === '/api/chat/manage') {
+        managementWrites.push(route.request().postDataJSON());
+        return route.fulfill({ json: { ok: true } });
       }
       if (url.pathname.startsWith('/api/')) {
         if (url.pathname === '/api/pool') return route.fulfill({ json: { tasks: [], edges: [] } });
@@ -486,6 +497,19 @@ async function check(engine, mobile) {
     releaseMini();
     await page.getByText(miniReply, { exact: true }).waitFor();
     assert.equal(sends.filter(request => request.messages.at(-1).content === miniPrompt).length, 1);
+    await composer.fill(managementPrompt);
+    await send.click();
+    const starCard = page.locator('.chat-action').filter({ hasText: 'Create star · Collect Parcel' });
+    const taskCard = page.locator('.chat-action').filter({ hasText: 'Edit daily task · Read' });
+    await starCard.waitFor();
+    await taskCard.waitFor();
+    assert.equal(managementWrites.length, 0, 'Drafting does not change data');
+    await starCard.getByRole('button', { name: 'Apply change' }).click();
+    await starCard.getByText('Applied', { exact: true }).waitFor();
+    assert.deepEqual(managementWrites[0], managementActions[0]);
+    await taskCard.getByRole('button', { name: 'Apply change' }).click();
+    await taskCard.getByText('Applied', { exact: true }).waitFor();
+    assert.deepEqual(managementWrites[1], managementActions[1]);
     assert.deepEqual(errors, []);
     console.log(`${engine}: chat, planning rules, calendar booking and mini chat passed`);
   } finally {

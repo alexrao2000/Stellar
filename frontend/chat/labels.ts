@@ -24,14 +24,17 @@ export function makeLabels(timeZone: string) {
       : detail);
   }
 
+  function deadline(minutes: number) {
+    return String(Math.floor(minutes / 60) % 24).padStart(2, '0') + ':' +
+      String(minutes % 60).padStart(2, '0') + (minutes >= 1440 ? ' next day' : '');
+  }
+
   function describe(action: Proposal) {
     switch (action.kind) {
       case 'daily_task': {
         const day = action.starts_on ? '; starts ' + action.starts_on : '';
-        const deadline = action.deadline_minutes == null ? '' : '; due ' +
-          String(Math.floor(action.deadline_minutes / 60) % 24).padStart(2, '0') + ':' +
-          String(action.deadline_minutes % 60).padStart(2, '0') + (action.deadline_minutes >= 1440 ? ' next day' : '');
-        return 'Add ' + (action.optional ? 'optional ' : '') + 'daily task · ' + action.title + day + deadline;
+        const due = action.deadline_minutes == null ? '' : ' · due ' + deadline(action.deadline_minutes);
+        return 'Add ' + (action.optional ? 'optional ' : '') + 'daily task · ' + action.title + day + due;
       }
       case 'report':
         return 'Set ' + action.title + ' to ' +
@@ -42,6 +45,33 @@ export function makeLabels(timeZone: string) {
         return 'Record weight · ' + action.lbs + ' lb · ' + action.day;
       case 'wake':
         return 'Record wake-up time · ' + action.time + ' · ' + action.day;
+      case 'star_create':
+        return 'Create star · ' + action.title + (action.notes ? ' · About: ' + action.notes : '') +
+          (action.remind_at ? ' · Remind ' + dateTime.format(new Date(action.remind_at)) : ' · Remind in 24 hours');
+      case 'star_rename':
+        return 'Rename star · ' + action.title + ' → ' + action.new_title;
+      case 'star_note':
+        return 'Set description · ' + action.title + ' · ' + (action.notes || 'Clear description');
+      case 'star_resolve':
+        return (action.done ? 'Resolve star · ' : 'Reopen star · ') + action.title;
+      case 'star_reminder':
+        return action.at ? 'Remind about ' + action.title + ' · ' + dateTime.format(new Date(action.at)) :
+          'Cancel reminder · ' + action.title;
+      case 'star_link':
+        return (action.linked ? 'Add dependency · ' : 'Remove dependency · ') + action.before_title + ' → ' + action.after_title;
+      case 'task_edit': {
+        const changes = action.changes;
+        const details = [
+          changes.title === undefined ? '' : 'rename to ' + changes.title,
+          changes.optional === undefined ? '' : changes.optional ? 'optional' : 'required',
+          changes.deadline_minutes === undefined ? '' : changes.deadline_minutes === null ? 'remove deadline' : 'due ' + deadline(changes.deadline_minutes)
+        ].filter(Boolean);
+        return 'Edit daily task · ' + action.title + ' · ' + details.join(' · ') + ' · from ' + (action.from_day || 'today');
+      }
+      case 'task_stop':
+        return 'Stop daily task · ' + action.title + ' · last day ' + action.last_day;
+      case 'task_resume':
+        return 'Resume daily task · ' + action.title;
       default:
         return 'Review task change';
     }
