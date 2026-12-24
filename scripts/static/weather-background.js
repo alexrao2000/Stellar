@@ -16,6 +16,43 @@ const PREFIX = 'stellar:weather:';
 const TTL = 15 * 60000;
 const read = name => { try { return JSON.parse(localStorage.getItem(PREFIX + name)); } catch { return null; } };
 const keyFor = city => [city.latitude, city.longitude].join(',');
+const archiveKey = key => 'forecast-history:' + key;
+
+export function cachedForecast(city) {
+  const key = keyFor(city), current = read('forecast');
+  return current?.key === key ? current : read(archiveKey(key));
+}
+
+// Keep the latest forecast per recent city. Only carry forward hours that
+// rolled off the new forecast, so overlapping hours always use newer data.
+function saveForecast(key, data) {
+  const current = read('forecast');
+  const previous = current?.key === key ? current : read(archiveKey(key));
+  const next = { key, at: Date.now(), data };
+  if (previous?.data?.timezone === data.timezone) {
+    const start = data.hourly.time[0];
+    if (previous.data.hourly.time[0] === start) next.history = previous.history;
+    else {
+      const older = readForecast(previous.data);
+      const keep = row => row.time >= start - 30 * 86400 && row.time < start;
+      next.history = {
+        days: [...(previous.history?.days || []), ...older.days].filter(keep),
+        hours: [...(previous.history?.hours || []), ...older.hours].filter(keep),
+      };
+    }
+  }
+  if (current?.key && current.key !== key) {
+    localStorage.setItem(PREFIX + archiveKey(current.key), JSON.stringify(current));
+    const recent = read('recent');
+    const keys = new Set((Array.isArray(recent) ? recent : []).filter(validCity).slice(0, 6).map(keyFor));
+    for (const name of Object.keys(localStorage)) {
+      const prefix = PREFIX + 'forecast-history:';
+      if (name.startsWith(prefix) && !keys.has(name.slice(prefix.length))) localStorage.removeItem(name);
+    }
+  }
+  localStorage.setItem(PREFIX + 'forecast', JSON.stringify(next));
+  localStorage.removeItem(PREFIX + archiveKey(key));
+}
 const validCity = city => city && typeof city.name === 'string' && Number.isFinite(city.latitude) &&
   Math.abs(city.latitude) <= 90 && Number.isFinite(city.longitude) && Math.abs(city.longitude) <= 180;
 const element = (tag, text, className) => { const el = document.createElement(tag); if (className) el.className = className; return el; };
@@ -42,8 +79,8 @@ export function requestWeatherForecast(city, force = false) {
   const key = keyFor(city);
   const state = top.stellarWeatherRequests ||= { jobs: new Map(), failures: new Map() };
   if (state.jobs.has(key)) return state.jobs.get(key);
-  const cached = read('forecast');
-  if (!force && cached?.key === key && Date.now() - cached.at < TTL) {
+  const cached = cachedForecast(city);
+  if (!force && cached && Date.now() - cached.at < TTL) {
     try { readForecast(cached.data); return Promise.resolve(cached.data); } catch {}
   }
   const failure = state.failures.get(key);
@@ -56,7 +93,7 @@ export function requestWeatherForecast(city, force = false) {
       readForecast(data);
       state.failures.delete(key);
       if (keyFor(read('place') || {}) === key) {
-        try { localStorage.setItem(PREFIX + 'forecast', JSON.stringify({ key, at: Date.now(), data })); } catch {}
+        try { saveForecast(key, data); } catch {}
         notifyWeather();
       }
       return data;
@@ -135,8 +172,8 @@ export function mountWeatherBackground() {
     const ticket = ++sequence, enabled = read('theme') === true;
     const city = read('place'), key = validCity(city) ? keyFor(city) : '';
     if (key !== forecastKey) { forecast = null; forecastAt = 0; forecastKey = key; }
-    const cached = read('forecast');
-    if (key && cached?.key === key && cached.at >= forecastAt && Date.now() - cached.at < 45 * 60000) {
+    const cached = key && cachedForecast(city);
+    if (cached?.key === key && cached.at >= forecastAt) {
       try { forecast = readForecast(cached.data); forecastAt = cached.at; } catch {}
     }
     if (enabled && forecast) {
@@ -165,7 +202,7 @@ export function mountWeatherBackground() {
       requestWeatherForecast(city).then(sync).catch(() => {});
     }
   }
-  const controller = { sync, hasForecast: key => !!forecast && forecastKey === key };
+  const controller = { sync };
   window.stellarWeatherBackground = controller;
   window.addEventListener('focus', sync);
   window.addEventListener('pageshow', sync);

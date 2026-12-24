@@ -62,7 +62,7 @@ export async function write<T = unknown>(url: string, body: object, method = 'PO
 }
 
 export async function planTask(query: PlanQuery, tz: string, slots: SavedSlot[] = []): Promise<PlanResult> {
-  const planner = await import('/app-assets/chat-planner.js?v=4');
+  const planner = await import('/app-assets/chat-planner.js?v=5');
   return planner.planTask(query, tz, slots);
 }
 

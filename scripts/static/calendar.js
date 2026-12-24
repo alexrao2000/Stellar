@@ -5,7 +5,7 @@
    Booking uses stable IDs, server versions and database conflict checks.
 */
 import { mountConnections } from './calendar-settings.js?v=7';
-import { notifyWeather, requestWeatherForecast } from './weather-background.js?v=2';
+import { cachedForecast, notifyWeather, requestWeatherForecast } from './weather-background.js?v=3';
 import { dayKeyFor, describeWeather, readForecast } from './weather-model.js?v=4';
 import { durationLabel, eventLayout, interval, localParts, overlaps, taskDurationSeconds, taskSuggestions, taskAgendaSuggestions, addReplacementSuggestions, windowWeather, shiftDay, weekStart, zonedTime } from './calendar-model.js?v=6';
 import { assignTaskIcons, taskIcon } from './task-icons.js?v=1';
@@ -68,8 +68,7 @@ const span = () => { const first = view === 'week' ? weekStart(selectedDay) : se
 const active = () => !document.hidden && window.stellarPageActive?.() !== false;
 const refreshSky = calendarSky($('#cal-scroll'), $('#cal-grid'), active);
 const editing = () => !!document.querySelector('.cal-dialog[open]');
-const forecastRefresh = 15 * 60000, forecastExpiry = 45 * 60000;
-const usableForecast = () => forecast && Date.now() - forecastAt < forecastExpiry ? forecast : null;
+const forecastRefresh = 15 * 60000;
 let weatherVisible = read('stellar:calendar:weather-overlay') !== false;
 const slotsCount = () => plans.reduce((sum, day) => sum + day.slots.length, 0);
 
@@ -99,6 +98,10 @@ function status() {
   const cityLabel = place?.name || 'Choose city';
   if ($('#cal-location').textContent !== cityLabel) $('#cal-location').textContent = cityLabel;
   $('#cal-weather-retry').disabled = weatherPending || !place;
+  if (forecast && (weatherPending || weatherError)) {
+    $('#cal-weather-status').textContent = weatherError || 'Updating the saved forecast…';
+    return;
+  }
   const task = plannedTask(), needsWeather = task && (task.rule.weather !== 'any' || task.rule.daylight_only);
   if (allMode() && planningReady && eventsReady && recordsReady) {
     const missed = plans.reduce((sum, day) => sum + (day.missed?.length || 0), 0);
@@ -106,7 +109,7 @@ function status() {
     return;
   }
   $('#cal-weather-status').textContent = !planningReady ? 'Loading task planning settings…' : !task ? 'No tasks are available for planning.' :
-    !eventsReady || !recordsReady ? 'Checking Stellar events and task records…' : needsWeather && (!usableForecast() || weatherError) ?
+    !eventsReady || !recordsReady ? 'Checking Stellar events and task records…' : needsWeather && (!forecast || weatherError) ?
     weatherError || (!place ? 'Choose a weather location for this task.' : 'Loading the forecast required for this task…') :
     externalReady ? `${slotsCount()} suggested slots fit this task` :
     `${slotsCount()} provisional slots · ${externalError ? 'Some calendar conflicts are unverified' : 'Checking connected calendars…'}`;
@@ -116,7 +119,7 @@ function status() {
 function calculate() {
   const days = span(), task = plannedTask();
   const needsWeather = task && (task.rule.weather !== 'any' || task.rule.daylight_only);
-  const weather = usableForecast();
+  const weather = forecast;
   if (allMode() && eventsReady && planningReady && recordsReady) {
     plans = taskAgendaSuggestions(weather, { tasks: plannedTasks, days, events, records, timeZone: tz, now: Date.now() / 1000 });
   } else if (task && eventsReady && planningReady && recordsReady && (!needsWeather || weather)) {
@@ -143,7 +146,7 @@ function taskForEvent(event) {
 function weatherRisk(event) {
   const task = taskForEvent(event), range = interval(event);
   return task?.rule.enabled && range.start > Date.now() / 1000 && !isDone(event) &&
-    windowWeather(usableForecast(), range.start, range.end, task.rule).suitable === false;
+    windowWeather(forecast, range.start, range.end, task.rule).suitable === false;
 }
 function conflicted(event) { return ['run', 'task'].includes(event.kind) && events.some(other => other.id !== event.id && other.blocks_time !== false && overlaps(interval(event), interval(other))); }
 
@@ -251,7 +254,10 @@ function render() {
   const known = new Set(allTasks.map(task => String(task.series_id)));
   const otherSeries = new Set(events.filter(item => item.kind === 'task' || item.kind === 'run').map(seriesFor).map(String).filter(id => !known.has(id)));
   const icons = assignTaskIcons([...allTasks, ...[...otherSeries].map(id => ({ series_id: `legacy:${id}` }))]);
-  const currentForecast = usableForecast();
+  const currentForecast = forecast?.history ? {
+    ...forecast, days: [...forecast.history.days, ...forecast.days],
+    hours: [...forecast.history.hours, ...forecast.hours],
+  } : forecast;
   const visibleConditions = new Set();
   const days = span(), heads = $('#cal-day-heads'), grid = $('#cal-grid'), outlook = $('#cal-outlook');
   app.dataset.view = view; app.style.setProperty('--cal-days', days.length);
@@ -334,7 +340,8 @@ function render() {
       label.style.setProperty('--weather-color', info.color);
       legend.append(label);
     }
-    legend.append(element('span', place.name + ' · Hourly forecast', 'cal-weather-source'));
+    const saved = forecast.history && zonedTime(days[0], 0, tz) < forecast.hours[0].time;
+    legend.append(element('span', place.name + (saved ? ' · Saved forecast' : ' · Hourly forecast'), 'cal-weather-source'));
   } else if (weatherVisible) {
     legend.append(element('span', place ? 'Forecast unavailable for this period' : 'Choose a city to display forecast conditions.'));
   }
@@ -406,10 +413,15 @@ async function loadRecords(force = false) {
   recordJob = { key, promise }; return promise;
 }
 
-function restoreForecast() {
-  const cached = read('stellar:weather:forecast');
-  if (place && cached?.key === pointKey(place) && cached.at > forecastAt && Date.now() - cached.at < forecastExpiry) {
-    try { forecast = readForecast(cached.data); forecastAt = cached.at; weatherError = ''; return true; } catch {}
+function restoreForecast(allowSameTime = false) {
+  const cached = place && cachedForecast(place);
+  if (cached && cached.key === pointKey(place) && (cached.at > forecastAt || allowSameTime && cached.at === forecastAt)) {
+    try {
+      forecast = readForecast(cached.data);
+      const history = cached.history;
+      if (Array.isArray(history?.days) && Array.isArray(history?.hours) && history.hours.length) forecast.history = history;
+      forecastAt = cached.at; weatherError = ''; return true;
+    } catch {}
   }
   return false;
 }
@@ -422,11 +434,10 @@ async function loadForecast(force = false) {
   weatherPending = true; weatherError = ''; status();
   const promise = requestWeatherForecast(city, force).then(data => {
     if (ticket !== locationSeq) return;
-    forecast = readForecast(data);
-    const cached = read('stellar:weather:forecast');
-    const receivedAt = Date.now();
-    forecastAt = cached?.key === pointKey(city) && receivedAt - cached.at < forecastRefresh &&
-      (!force || cached.at > forecastAt) ? cached.at : receivedAt;
+    if (!restoreForecast(true)) {
+      forecast = readForecast(data);
+      forecastAt = Date.now();
+    }
   }).catch(error => { if (ticket === locationSeq) weatherError = (forecast ? 'Last available forecast. ' : '') + error.message; })
     .finally(() => { if (ticket === locationSeq) { weatherPending = false; forecastJob = null; if (!editing()) render(); else status(); } });
   forecastJob = promise; return promise;
@@ -449,7 +460,10 @@ function cityButton(city) {
     place = city; save('stellar:weather:place', city);
     const recents = read('stellar:weather:recent');
     save('stellar:weather:recent', [city, ...(Array.isArray(recents) ? recents : []).filter(cityValid).filter(row => pointKey(row) !== pointKey(city))].slice(0, 6));
-    if (changed) { locationSeq++; forecast = null; forecastAt = 0; forecastJob = null; weatherError = ''; }
+    if (changed) {
+      locationSeq++; forecast = null; forecastAt = 0; forecastJob = null; weatherError = '';
+      restoreForecast(); render();
+    }
     $('#cal-cities').close(); loadForecast();
   }); return button;
 }

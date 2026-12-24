@@ -2,7 +2,7 @@
    A plan can name its own place; otherwise it uses the weather city saved in Calendar. */
 import { shiftDay, taskSuggestions, taskAgendaSuggestions, addReplacementSuggestions, durationLabel, taskDurationSeconds } from './calendar-model.js?v=6';
 import { dayKeyFor, readForecast } from './weather-model.js?v=4';
-import { requestWeatherForecast } from './weather-background.js?v=2';
+import { requestWeatherForecast } from './weather-background.js?v=3';
 
 async function read(path, range) {
   const url = path + (range ? '?' + new URLSearchParams(range) : '');

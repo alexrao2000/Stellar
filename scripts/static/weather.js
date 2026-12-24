@@ -3,13 +3,12 @@
    Hidden or occluded scenes pause in place to resume without a phase reset.
    Failed refreshes retain the last known sky and label the forecast as stale. */
 
-import { changeScene, notifyWeather, requestWeatherForecast } from './weather-background.js?v=2';
+import { cachedForecast, changeScene, notifyWeather, requestWeatherForecast } from './weather-background.js?v=3';
 
 import { dayKeyFor, daylightAt, describeWeather, planOutdoorTime, readForecast, weatherScene } from './weather-model.js?v=3';
 
 const PREFIX = 'stellar:weather:';
 const FORECAST_TTL = 15 * 60000;
-const CACHE_AGE = 45 * 60000;
 const DEFAULT_CITIES = [
   { name: 'Fremont', detail: 'California, United States', latitude: 37.54827, longitude: -121.98857 },
   { name: 'Los Angeles', detail: 'California, United States', latitude: 34.05223, longitude: -118.24368 },
@@ -212,8 +211,8 @@ export function mountWeather({ dialog, trigger, taskTimeZone, loadTaskDays, open
   }
 
   function restoreForecast() {
-    const saved = readSetting('forecast');
-    if (place && saved?.key === pointKey(place) && (Date.now() - saved.at < CACHE_AGE || top.stellarWeatherBackground?.hasForecast(saved.key))) {
+    const saved = place && cachedForecast(place);
+    if (saved && saved.key === pointKey(place) && saved.at > forecastAt) {
       try { acceptForecast(saved.data, saved.at); }
       catch {}
     }
@@ -389,7 +388,7 @@ export function mountWeather({ dialog, trigger, taskTimeZone, loadTaskDays, open
     paintStatus(forecast ? 'Updating forecast…' : 'Loading forecast…');
     forecastJob = requestWeatherForecast(place, force).then(data => {
       if (ticket !== placeVersion) return false;
-      acceptForecast(data, Date.now());
+      acceptForecast(data, cachedForecast(place)?.at || Date.now());
       paintStatus();
       paintForecast();
       return true;
@@ -419,7 +418,6 @@ export function mountWeather({ dialog, trigger, taskTimeZone, loadTaskDays, open
     place = city;
     placeVersion++; taskVersion++; citySearch++;
     forecast = null; forecastAt = 0; forecastJob = null;
-    if (!remote) saveSetting('forecast', null);
     applyTheme();
     taskRecords = null; taskJob = null; taskReadVersions = null; selectedDay = null;
     taskPending = false; taskError = false;

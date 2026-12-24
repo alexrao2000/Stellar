@@ -24,12 +24,22 @@ async function check(engine, mobile) {
     const makeEvent = (id, title, start, end, extra = {}) => ({ id, title, starts_at: new Date(start * 1000).toISOString(), ends_at: new Date(end * 1000).toISOString(),
       notes: '', all_day: false, kind: 'event', task_title: null, run_day: null, time_zone: 'America/Los_Angeles', updated_at: '2026-11-16T16:00:00.000Z', ...extra });
     let stored = [makeEvent('00000000-0000-0000-0000-000000000001', 'Planning session', hour(9), hour(10))];
-    let releaseWeather, wetToday = false, runWeatherChanged = false; const pendingWeather = new Promise(resolve => { releaseWeather = resolve; });
+    let releaseWeather, wetToday = false, runWeatherChanged = false, nextDay = false, offline = false;
+    const pendingWeather = new Promise(resolve => { releaseWeather = resolve; });
     await context.route('**/api/**', async route => {
       const req = route.request(), url = new URL(req.url());
       if (url.pathname === '/api/weather/forecast') {
         await pendingWeather;
+        if (offline) return route.fulfill({ status: 503, json: { detail: 'Forecast unavailable' } });
         const data = forecast();
+        if (nextDay) {
+          data.current.time += 86400;
+          for (const row of [data.hourly, data.daily]) {
+            for (const field of ['time', 'sunrise', 'sunset']) {
+              if (row[field]) row[field] = row[field].map(value => value + 86400);
+            }
+          }
+        }
         if (wetToday) data.hourly.precipitation_probability.fill(100, 0, 24);
         if (runWeatherChanged) {
           data.hourly.precipitation_probability[11] = 90; data.hourly.precipitation[11] = 2; data.hourly.weather_code[11] = 63;
@@ -195,6 +205,18 @@ async function check(engine, mobile) {
     await page.evaluate(() => window.stellarNavigate(new URL('/', location.origin)));
     await space.locator('[data-place]').filter({ hasText: /^Fremont$/ }).waitFor();
     await page.evaluate(() => window.stellarNavigate(new URL('/calendar', location.origin)));
+    await page.locator('.cal-weather-band').first().waitFor({ state: 'attached' });
+    const earlier = page.locator('.cal-day-column[data-day="' + today + '"] .cal-weather-band[data-weather="rain"]');
+    nextDay = true;
+    await page.getByRole('button', { name: 'Refresh forecast', exact: true }).click();
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('stellar:weather:forecast'))?.history?.hours.length === 24);
+    await earlier.first().waitFor({ state: 'attached' });
+    offline = true;
+    await page.clock.setFixedTime(new Date(hour(10, 1) * 1000));
+    await page.reload();
+    await page.locator('#cal-weather-status').filter({ hasText: 'Last available forecast' }).waitFor();
+    await earlier.first().waitFor({ state: 'attached' });
+    assert(await page.locator('.cal-day-column[data-day="2026-11-17"] .cal-weather-band').count() > 0);
     assert.deepEqual(errors, []);
     console.log(engine + ': lazy forecast, marked alternatives, booking, editing, persistence, all-day events and responsive forms passed');
   } catch (error) {
