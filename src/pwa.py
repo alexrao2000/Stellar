@@ -41,6 +41,7 @@ ASSET_TYPES = {
     "calendar.js": "text/javascript",
     "calendar-model.js": "text/javascript",
     "calendar-weather.js": "text/javascript",
+    "calendar-sky.js": "text/javascript",
     "task-icons.js": "text/javascript",
     "calendar.css": "text/css",
     "navigation.css": "text/css",
@@ -87,7 +88,7 @@ HEAD = """<meta charset="utf-8">
 <script src="/app-assets/navigation.js?v=9"></script>
 <script src="/app-assets/sections.js?v=9"></script>
 <link rel="stylesheet" href="/app-assets/sections.css?v=4">
-<script src="/app-assets/sync.js?v=8"></script>
+<script src="/app-assets/sync.js?v=9"></script>
 <script src="/app-assets/reports.js?v=10"></script>
 <link rel="stylesheet" href="/app-assets/reports.css?v=13">
 <link rel="stylesheet" href="/app-assets/app.css?v=9">

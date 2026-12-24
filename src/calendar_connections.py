@@ -124,6 +124,15 @@ def _invalidate(user):
                 _cache.pop(key, None)
 
 
+def _external_changed(user):
+    _invalidate(user)
+    try:
+        _db().rpc('stellar_external_calendar_changed', {})
+    except PostgrestError:
+        # A successful provider write remains successful if the push fails.
+        pass
+
+
 def access_token(row):
     with _lock:
         guard = _refresh_locks.setdefault(row['id'], threading.Lock())
@@ -365,7 +374,7 @@ def create_external(body: ExternalEvent, request: Request):
         expected = providers.event_body('google', body)
         if any(raw.get(key) != expected[key] for key in ('summary', 'description', 'start', 'end')):
             raise HTTPException(409, 'This event changed. Refresh before saving again.') from None
-    _invalidate(user)
+    _external_changed(user)
     return providers.shape_event(row['provider'], raw, calendar, row['id'], handle)
 
 
@@ -378,7 +387,7 @@ def update_external(event_handle: str, body: ExternalEvent, request: Request):
     if body.kind in ('run', 'task'): check_slot(request, body, event_handle)
     raw = providers.provider_request(row['provider'], access_token(row), 'PATCH', providers.event_path(row['provider'], calendar_id, eid),
                                      headers={'If-Match': body.remote_version}, json=providers.event_body(row['provider'], body))
-    _invalidate(user)
+    _external_changed(user)
     return providers.shape_event(row['provider'], raw, calendar, cid, handle)
 
 
@@ -387,7 +396,7 @@ def delete_external(event_handle: str, request: Request, version: str = Query(mi
     user = owner(request); cid, calendar_id, eid = parse_handle(event_handle)
     row = _connection(user, cid); _calendar(row, calendar_id, write=True)
     providers.provider_request(row['provider'], access_token(row), 'DELETE', providers.event_path(row['provider'], calendar_id, eid), headers={'If-Match': version})
-    _invalidate(user)
+    _external_changed(user)
     return {'deleted': event_handle}
 
 

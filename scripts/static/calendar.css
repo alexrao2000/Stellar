@@ -352,3 +352,23 @@ body[data-page=calendar] #cal-plan-task {
   .cal-weather-copy strong { white-space: nowrap; }
   .cal-weather-actions { grid-column: 1; }
 }
+
+/* A single viewport-sized canvas stays behind the grid. Forecast windows and
+   event glass retain the same sky coordinates, including through scrolling. */
+.cal-sky { position: sticky; top: 0; height: 0; pointer-events: none; }
+.cal-sky canvas { display: block; width: 100%; height: var(--cal-sky-height, 100%); }
+.cal-weather-band {
+  background: linear-gradient(90deg, #0b122647, #0b122632);
+  border-block-start-color: color-mix(in srgb, var(--weather-color) 55%, transparent);
+}
+.cal-weather-band-label { font-weight: 600; text-shadow: 0 1px 4px #09101e, 0 0 6px #09101e; }
+.cal-grid .cal-event[data-weather]:not(.is-callout) {
+  background-color: #111a30a8;
+  text-shadow: 0 1px 3px #0b1226;
+}
+.cal-grid .cal-event[data-weather].is-conflicted { background-color: #572b3cbf; }
+.cal-grid .cal-event[data-weather].is-suggestion { background-color: #23345f77; }
+.cal-grid .cal-event[data-weather]:hover { background-color: #192842cc; }
+@media (prefers-reduced-transparency: reduce) {
+  .cal-grid .cal-event[data-weather]:not(.is-callout) { background-color: #18253e; }
+}

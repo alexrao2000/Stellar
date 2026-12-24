@@ -2,7 +2,8 @@
    Conditional revision checks recover missed events and serve as a fallback.
    Cached sections share the connection and protect drafts and pending writes. */
 (() => {
-  const scopes = ['records', 'definitions', 'pool'];
+  const coreScopes = ['records', 'definitions', 'pool'];
+  const scopes = [...coreScopes, 'calendar', 'planning', 'chat'];
   const pollInterval = 2500;
   const reconcileInterval = 60000;
   const maxBackoff = 30000;
@@ -27,12 +28,12 @@
       try { return !owner.document.hidden && owner.stellarPageActive?.() !== false &&
         (owner === window || !owner.frameElement.hidden && owner.frameElement.getClientRects().length > 0); } catch { return false; }
     };
-    const valid = data => scopes.every(scope => /^\d+$/.test(String(data?.[scope])));
-    const dirty = entry => versions && entry.domains.some(scope => entry.seen[scope] !== versions[scope]);
+    const valid = data => coreScopes.every(scope => /^\d+$/.test(String(data?.[scope])));
+    const dirty = entry => versions && entry.domains.some(scope => versions[scope] != null && entry.seen[scope] !== versions[scope]);
     const pump = () => {
       if (document.hidden || stopped || !versions) return;
       entries.forEach(entry => {
-        if (entry.busy || !dirty(entry) || !visible(entry.owner)) return;
+        if (entry.busy || !dirty(entry) || !entry.background && !visible(entry.owner)) return;
         const observed = { ...versions };
         entry.busy = true;
         let applied = false;
@@ -63,9 +64,9 @@
           const data = await response.json();
           if (!valid(data)) throw Error('Invalid revisions');
           // An HTTP check may complete after a more recent WebSocket event.
-          versions = Object.fromEntries(scopes.map(scope => {
-            const value = String(data[scope]);
-            return [scope, sequence !== pushSequence && versions && BigInt(versions[scope]) > BigInt(value)
+          versions = Object.fromEntries(scopes.filter(scope => /^\d+$/.test(String(data[scope])) || versions?.[scope] != null).map(scope => {
+            const value = String(data[scope] ?? versions[scope]);
+            return [scope, sequence !== pushSequence && versions && BigInt(versions[scope] ?? -1) > BigInt(value)
               ? versions[scope] : value];
           }));
           etag = response.headers.get('ETag') || '';
@@ -167,7 +168,7 @@
         const change = message.payload.payload;
         if (!scopes.includes(change?.scope) || !/^\d+$/.test(String(change.version))) return;
         if (!versions) { check(); return; }
-        if (BigInt(change.version) <= BigInt(versions[change.scope])) return;
+        if (BigInt(change.version) <= BigInt(versions[change.scope] ?? -1)) return;
         pushSequence++;
         versions = { ...versions, [change.scope]: String(change.version) };
         pump();
@@ -175,8 +176,8 @@
       current.addEventListener('error', lost);
       current.addEventListener('close', lost);
     }
-    const register = (owner, domains, refresh) => {
-      const entry = { owner, domains: domains.filter(scope => scopes.includes(scope)), refresh, seen: {}, busy: false };
+    const register = (owner, domains, refresh, background = false) => {
+      const entry = { owner, background, domains: domains.filter(scope => scopes.includes(scope)), refresh, seen: {}, busy: false };
       entries.add(entry); retry();
       const remove = () => entries.delete(entry);
       owner.addEventListener('pagehide', event => { if (!event.persisted) remove(); });
@@ -197,7 +198,7 @@
       return () => ready(false);
     };
     window.StellarSync = { get managed() { return versions !== null; }, get realtime() { return connected; }, get revisions() { return versions; }, _register: register, startAfter,
-      subscribe(domains, refresh) { return register(window, domains, refresh); }, check, retry };
+      subscribe(domains, refresh, background) { return register(window, domains, refresh, background); }, check, retry };
     const wake = () => { delay = pollInterval; check(); retry(); startRealtime(); };
     window.addEventListener('focus', wake);
     window.addEventListener('online', wake);

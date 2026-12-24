@@ -2,6 +2,7 @@
    conversations keep their existing format. Drafts and in-flight replies stay in memory. */
 import { errorText, planTask, readPlace, requestReply, write, writeProposal, writeReservation } from './api';
 import { makeLabels } from './labels';
+import { HistorySync } from './history-sync';
 import type {
   Activity, ChatBoot, LiveReply, Message, Plan, Proposal, RuleDraft, SavedSlot,
   Selection, SpeechState, StreamUpdate, Thread,
@@ -63,6 +64,8 @@ export class ChatSession {
   private readonly preferencesKey: string;
   private readonly listeners = new Set<() => void>();
   private readonly rows = new Map<string, Thread>();
+  private readonly history: HistorySync;
+  private readonly unsubscribeHistory?: () => void;
   private readonly drafts = new Map<string | null, string>();
   private readonly streams = new Map<string, Stream>();
   private readonly failures = new Map<string, Failure>();
@@ -103,9 +106,21 @@ export class ChatSession {
     this.current = active === null ? this.threads[0]?.id ?? null : active || null;
     if (this.current && !this.rows.has(this.current)) this.current = null;
     this.publish();
+    this.history = new HistorySync(boot.scope, this.rows, row => {
+      this.rows.set(row.id, row);
+      saved(this.prefix + row.id, JSON.stringify(row));
+      this.sortThreads();
+      if (!this.current && read(this.activeKey) === null && !this.drafts.get(null)) this.current = this.threads[0].id;
+      this.publish();
+    });
+    this.unsubscribeHistory = this.host.StellarSync?.subscribe(['chat'], this.history.refresh, true);
+    this.host.addEventListener('online', this.history.refresh);
+    this.host.addEventListener('focus', this.history.refresh);
+    void this.history.refresh();
     this.host.addEventListener('storage', this.storage);
     this.host.addEventListener('stellar:task-cache-cleared', this.signOut);
     this.host.addEventListener('pagehide', this.pageHide);
+    this.host.addEventListener('pageshow', this.history.refresh);
     if (this.current) void this.name(this.current);
   }
 
@@ -143,6 +158,7 @@ export class ChatSession {
     this.rows.set(row.id, value);
     this.sortThreads();
     saved(this.prefix + row.id, JSON.stringify(value));
+    this.history.changed(row.id);
   }
 
   private readSelection(value: string | null): Selection {
@@ -423,8 +439,12 @@ export class ChatSession {
         payload = { ...proposal, before_id: resolve(proposal.before_ref, proposal.before_id),
           after_id: resolve(proposal.after_ref, proposal.after_id), before_ref: null, after_ref: null };
       }
+      const claim = crypto.randomUUID();
       this.updateMessage(thread, id, message => ({ ...message, actions: message.actions?.map(action =>
-        action.id === proposal.id ? { ...action, pendingWrite: true, error: undefined } : action) }), true);
+        action.id === proposal.id ? { ...action, pendingWrite: true, claim, error: undefined } : action) }), true);
+      if (!await this.history.flush()) throw new Error('Could not confirm this step across devices. Try again.');
+      const current = this.messageActions(thread, id).find(action => action.id === proposal.id);
+      if (this.signedOut || current?.claim !== claim || current.result) return false;
       submitted = true;
       const data = await writeProposal(payload);
       const resourceId = proposal.kind === 'star_create' && typeof (data as { id?: unknown })?.id === 'number'
@@ -435,11 +455,11 @@ export class ChatSession {
       if (proposal.kind.startsWith('metric_note_')) saved('stellar:metric-notes-changed', Date.now() + ':' + proposal.id);
       (this.host.stellarRecordsChanged ?? window.stellarRecordsChanged)?.();
       this.updateMessage(thread, id, message => ({ ...message, actions: message.actions?.map(action =>
-        action.id === proposal.id ? { ...action, result: 'Applied', resourceId, error: undefined, pendingWrite: false } : action) }), true);
+        action.id === proposal.id ? { ...action, result: 'Applied', resourceId, error: undefined, pendingWrite: false, claim: undefined } : action) }), true);
       return true;
     } catch (error) {
       this.updateMessage(thread, id, message => ({ ...message, actions: message.actions?.map(action =>
-        action.id === proposal.id ? { ...action, pendingWrite: submitted && error instanceof TypeError, error: errorText(error) } : action) }), true);
+        action.id === proposal.id ? { ...action, pendingWrite: submitted && error instanceof TypeError, claim: undefined, error: errorText(error) } : action) }), true);
       return false;
     }
   }
@@ -561,9 +581,14 @@ export class ChatSession {
 
   private signOut = () => {
     this.signedOut = true;
+    this.history.stop();
+    this.unsubscribeHistory?.();
+    this.host.removeEventListener('online', this.history.refresh);
+    this.host.removeEventListener('focus', this.history.refresh);
     this.host.removeEventListener('storage', this.storage);
     this.host.removeEventListener('stellar:task-cache-cleared', this.signOut);
     this.host.removeEventListener('pagehide', this.pageHide);
+    this.host.removeEventListener('pageshow', this.history.refresh);
     this.pageHide();
     this.speechCache = undefined;
     this.drafts.clear();

@@ -12,11 +12,11 @@ from src.web_auth import AuthUser, web_auth
 
 
 def test_revision_etag_is_fresh_and_preserves_bigints(monkeypatch):
-    rows = [{"scope": scope, "version": 9007199254740993} for scope in ("records", "pool", "definitions")]
+    rows = [{"scope": scope, "version": 9007199254740993} for scope in ("records", "pool", "definitions", "calendar", "planning", "chat")]
     calls = []
     class Query:
         def table(self, name):
-            assert name == "stellar_changes"
+            assert name == "stellar_sync_versions"
             calls.append(name)
             return self
         def select(self, columns):

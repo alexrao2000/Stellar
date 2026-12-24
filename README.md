@@ -65,7 +65,7 @@ Ask Chat about daily tasks, Constellations, calendar availability, weather, or
 metrics. Chat can draft several linked changes, including creating a project
 with dependencies, editing daily tasks, changing planning rules, managing events,
 and annotating graphs. Apply each change or approve a complete plan once.
-Calendar displays an hourly weather overlay and offers an all-task agenda with
+Calendar displays an animated hourly weather overlay and offers an all-task agenda with
 non-overlapping slots. When conditions change, affected bookings show alternative
 times for review. The chat button opens the same conversations in a smaller window.
 
@@ -145,8 +145,8 @@ For an exposed deployment, create a user in Supabase Auth and set
 session cookies. Production Vercel deployments require authentication.
 
 Chat sends recent conversation messages and relevant account details directly
-to OpenAI to answer a question. Conversation history and model preferences stay
-in the current browser. Set the server-side `OPENAI_API_KEY` to enable Chat.
+to OpenAI to answer a question. Signed-in conversations and pending plans sync through Supabase. The browser
+keeps a local copy and stores model preferences locally. Set the server-side `OPENAI_API_KEY` to enable Chat.
 For metadata-only tracing, set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`.
 Set `LANGFUSE_HOST` if the project's HTTPS origin differs from the default.
 Traces include model, effort, timing, token counts, and tool outcomes.

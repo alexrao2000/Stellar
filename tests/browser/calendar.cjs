@@ -65,9 +65,25 @@ async function check(engine, mobile) {
     assert(await page.locator('.cal-weather-band[data-weather=rain]').count() > 0);
     await page.locator('#cal-scroll').evaluate(el => { el.scrollTop = 7 * 76; });
     await page.clock.fastForward(500);
+    const skyPixels = () => page.locator('.cal-sky canvas').evaluate(canvas => {
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      let hash = 0;
+      for (let i = 0; i < pixels.length; i += 137) hash = (hash * 31 + pixels[i]) | 0;
+      return hash;
+    });
+    const initial = await skyPixels();
+    await page.clock.fastForward(600);
+    assert.notEqual(await skyPixels(), initial, 'Weather moves within its time window');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.clock.fastForward(200);
+    const frozen = await skyPixels();
+    await page.clock.fastForward(400);
+    assert.equal(await skyPixels(), frozen, 'Reduced motion keeps the sky still');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.screenshot({ path: '/private/tmp/stellar-weather-calendar-' + engine + '.png' });
     await page.getByRole('button', { name: 'Weather Overlay' }).click();
     assert.equal(await page.locator('.cal-weather-band').count(), 0);
+    assert.equal(await page.locator('.cal-sky').isVisible(), false);
     assert.equal(await rainEvent.getAttribute('data-weather'), null);
     await page.getByRole('button', { name: 'Weather Overlay' }).click();
     await page.locator('.cal-weather-band[data-weather=rain]').first().waitFor({ state: 'attached' });

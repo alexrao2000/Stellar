@@ -42,7 +42,7 @@ from .pwa import ASSETS, INSTALL_BUTTON, PUBLIC_PATHS as PWA_PUBLIC_PATHS, RANGE
 from .postgrest import PostgrestError
 from .read import read_rows
 from .web_auth import AuthError, AuthSession, web_auth
-from . import calendar_connections, calendar_schedule, chat, metric_annotations, reminders, task_planning, weather
+from . import calendar_connections, calendar_schedule, chat, chat_history, metric_annotations, reminders, task_planning, weather
 
 log = logging.getLogger("cal-task-sync")
 
@@ -82,6 +82,7 @@ app.include_router(calendar_schedule.router)
 app.include_router(calendar_connections.router)
 app.include_router(task_planning.router)
 app.include_router(chat.router)
+app.include_router(chat_history.router)
 app.include_router(metric_annotations.router)
 
 
@@ -723,9 +724,13 @@ def _render(template: str, boot: dict, active: str = "") -> str:
 # API
 # --------------------------------------------------------------------------- #
 def _sync_versions() -> dict[str, str]:
-    rows = _sb().table("stellar_changes").select("scope,version").order("scope").execute().data or []
-    versions = {row["scope"]: str(row["version"]) for row in rows if row["scope"] in {"records", "definitions", "pool"}}
-    if set(versions) != {"records", "definitions", "pool"}:
+    client = _sb()
+    try:
+        rows = client.table("stellar_sync_versions").select("scope,version").order("scope").execute().data or []
+    except PostgrestError:
+        rows = client.table("stellar_changes").select("scope,version").order("scope").execute().data or []
+    versions = {row["scope"]: str(row["version"]) for row in rows if row["scope"] in {"records", "definitions", "pool", "calendar", "planning", "chat"}}
+    if not {"records", "definitions", "pool"} <= versions.keys():
         raise HTTPException(503, "Live sync is not initialized")
     return versions
 

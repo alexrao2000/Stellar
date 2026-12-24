@@ -8,7 +8,7 @@ export interface ChatBoot {
   options: { models: Record<string, string>; efforts: Record<string, string>; defaults: Selection };
 }
 export type ReportState = 'done' | 'incomplete' | 'unreported' | 'unknown';
-export type Proposal = { id: string; result?: 'Applied' | 'Dismissed'; resourceId?: number; error?: string; pendingWrite?: boolean } & (
+export type Proposal = { id: string; result?: 'Applied' | 'Dismissed'; resourceId?: number; error?: string; pendingWrite?: boolean; claim?: string } & (
   | { kind: 'daily_task'; title: string; optional: boolean; starts_on?: string | null; deadline_minutes?: number | null }
   | { kind: 'report'; title: string; day: string; state: ReportState; expected_state: ReportState }
   | { kind: 'reserve'; title: string; series_id: number; starts_at: string; ends_at: string }
@@ -145,6 +145,7 @@ export interface SpeechState { id: string; playing: boolean }
 
 declare global {
   interface Window {
+    StellarSync?: { subscribe: (domains: string[], refresh: () => Promise<boolean>, background?: boolean) => () => void };
     markdownit?: typeof MarkdownIt;
     webkitAudioContext?: typeof AudioContext;
     stellarRecordsChanged?: () => void;

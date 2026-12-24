@@ -9,6 +9,7 @@ import { notifyWeather, requestWeatherForecast } from './weather-background.js?v
 import { dayKeyFor, describeWeather, readForecast } from './weather-model.js?v=4';
 import { durationLabel, eventLayout, interval, localParts, overlaps, taskDurationSeconds, taskSuggestions, taskAgendaSuggestions, addReplacementSuggestions, windowWeather, shiftDay, weekStart, zonedTime } from './calendar-model.js?v=6';
 import { assignTaskIcons, taskIcon } from './task-icons.js?v=1';
+import { calendarSky } from './calendar-sky.js?v=1';
 import { conditions, forecastSlices, timelineWeather, weatherSummary } from './calendar-weather.js?v=1';
 
 const boot = JSON.parse(document.getElementById('calendar-boot').textContent);
@@ -65,6 +66,7 @@ const defaults = [{ name: 'Fremont', detail: 'California, United States', latitu
   { name: 'Los Angeles', detail: 'California, United States', latitude: 34.05223, longitude: -118.24368 }];
 const span = () => { const first = view === 'week' ? weekStart(selectedDay) : selectedDay; return Array.from({ length: view === 'week' ? 7 : 1 }, (_, i) => shiftDay(first, i)); };
 const active = () => !document.hidden && window.stellarPageActive?.() !== false;
+const refreshSky = calendarSky($('#cal-scroll'), $('#cal-grid'), active);
 const editing = () => !!document.querySelector('.cal-dialog[open]');
 const forecastRefresh = 15 * 60000, forecastExpiry = 45 * 60000;
 const usableForecast = () => forecast && Date.now() - forecastAt < forecastExpiry ? forecast : null;
@@ -322,6 +324,7 @@ function render() {
     });
     outlook.append(card);
   }
+  refreshSky();
   const legend = $('#cal-weather-legend');
   legend.replaceChildren();
   legend.hidden = !weatherVisible;
@@ -608,9 +611,29 @@ function resume() {
 window.addEventListener('focus', resume); window.addEventListener('pageshow', resume); window.addEventListener('stellar:visibility', resume);
 document.addEventListener('visibilitychange', () => { if (active()) resume(); });
 window.StellarSync?.subscribe(['records', 'definitions'], () => loadRecords());
+window.StellarSync?.subscribe(['calendar'], async () => {
+  if (editing() || mutating) return false;
+  // A read already in progress may predate this revision.
+  await Promise.all([eventJob?.promise, externalJob?.promise]);
+  if (editing() || mutating || !active()) return false;
+  const local = loadEvents(true);
+  await externalJob?.promise;
+  return await local && externalReady;
+});
+window.StellarSync?.subscribe(['planning'], async () => {
+  if (editing() || mutating) return false;
+  await planningJob;
+  if (editing() || mutating || !active()) return false;
+  await loadPlanning(true);
+  return planningReady;
+});
+document.addEventListener('close', () => window.StellarSync?.retry(), true);
 setInterval(() => {
   if (!active()) return;
-  loadEvents(); loadPlanning(); loadForecast();
+  if (!window.StellarSync?.revisions?.calendar) loadEvents();
+  else loadExternal();
+  if (!window.StellarSync?.revisions?.planning) loadPlanning();
+  loadForecast();
   if (Date.now() - lastPlanTime > 5 * 60000 && !editing()) render();
   else paintNow();
 }, 30000);
