@@ -226,6 +226,7 @@ function PlanCard({ session, thread, message, plan }: {
             <div className="chat-plan-details">
               <strong>{(plan.query.all_tasks || plan.query.tasks?.length) ? slot.taskTitle + ' · ' : ''}{session.labels.times(slot)}</strong>
               {Number.isFinite(slot.rain) ? <small className="chat-plan-meta">{slot.rain}% rain chance</small> : null}
+              {slot.rainOption ? <small className="chat-plan-meta">{slot.rainOption === 'jacket' ? 'Bring a Jacket' : 'Light Rain Possible'}</small> : null}
               {slot.indoor ? <small className="chat-plan-meta">Indoor Session</small> : null}
               {slot.replacement ? <small className="chat-plan-meta">Move {slot.replacement.title}{slot.replacement.has_guests ? ' · Guests may be notified' : ''}</small> : null}
             </div>

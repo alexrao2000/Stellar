@@ -274,7 +274,7 @@ class NewEvent(BaseModel):
         return self
 
 
-class TaskPlanConstraints(BaseModel):
+class TaskPlanConstraints(task_planning.SchedulingPreferences):
     earliest: int | None = Field(None, ge=0, le=1439, description='Earliest local minute after midnight.')
     latest: int | None = Field(None, ge=0, le=1440, description='Latest local finish minute. May wrap to the next day.')
     weather: Literal['any', 'dry', 'sunny'] | None = None
@@ -373,6 +373,18 @@ to keep their existing rules. An indoor option depends on access to an indoor sp
 Never infer consent to book or change rules from a question. For follow-ups, carry
 forward the task, duration and dates unless the user changes them.
 Use outdoor_only=true when the user explicitly excludes indoor alternatives.
+Learn scheduling opinions by task, across conversations. Read task_planning to recall
+them or resolve the series before proposing a memory. If the user states a standing
+preference or correction, propose a planning_edit with only the changed preferences.
+Use rain_preference=dry_only for a hard no, light for light rain, jacket if they
+need a jacket. Use preferred_start and preferred_end for soft time preferences,
+earliest and latest for limits. Use indoor_fallback=false if they prefer outdoor
+options only. Use scheduling_note for other scheduling opinions, never to store
+unrelated history. Clear a preference with null in planning_edit. For a one-off,
+use temporary=true and put the exception in plan_task constraints. Do not learn
+from a hypothetical, a single booking or a rejected suggestion. If they ask for
+times and express a standing preference together, include it in plan_task constraints
+so they can review it with the plan. Never guess their rain tolerance.
 Use the task's short name such as Run. Only draft a booking directly when the user
 supplies the exact time and wants to reserve it. For that, use the existing
 series ID, exact title and offset-aware times. For

@@ -57,8 +57,14 @@ export interface PlanningRule {
   max_wind_kph: number;
   buffer_minutes: number;
   icon?: string | null;
+  rain_preference?: 'dry_only' | 'light' | 'jacket' | null;
+  preferred_start?: number | null;
+  preferred_end?: number | null;
+  indoor_fallback?: boolean | null;
+  scheduling_note?: string | null;
 }
-type Constraints = Pick<PlanningRule, 'earliest' | 'latest' | 'weather' | 'daylight_only'
+type Constraints = Pick<PlanningRule, 'earliest' | 'latest' | 'weather' | 'daylight_only' | 'rain_preference'
+  | 'preferred_start' | 'preferred_end' | 'indoor_fallback' | 'scheduling_note'
   | 'min_temperature_c' | 'max_temperature_c' | 'max_rain_percent' | 'max_wind_kph' | 'buffer_minutes'>;
 export interface PlanQuery {
   task: string;
@@ -85,6 +91,7 @@ export interface RuleDraft {
   updatedAt?: string | null;
 }
 export interface Slot {
+  rainOption?: 'light' | 'jacket' | null;
   indoor?: boolean;
   day: string;
   start: number;

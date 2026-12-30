@@ -65,7 +65,46 @@ test('an outdoor-only request can look ahead without suggesting an indoor bookin
   const result = await planTask({ ...query, outdoor_only: true }, tz);
   assert.equal(result.indoor, undefined);
   assert.doesNotMatch(result.text, /indoors/);
-  assert.match(result.text, /another day/);
+  assert.match(result.text, /next outdoor option is Tue, Nov 17/);
+  assert.equal(result.slots.length, 0);
+});
+
+test('saved jacket preference permits light rain after dry openings, without relaxing wind or heavy rain limits', async t => {
+  const data = wet();
+  data.hourly.precipitation.fill(.4, 0, 24);
+  setup(t, { data, fields: { rain_preference: 'jacket' } });
+  const result = await planTask(query, tz);
+  assert.equal(result.slots[0].rainOption, 'jacket');
+  assert.equal(result.indoor, undefined);
+  setup(t, { fields: { rain_preference: 'jacket' } });
+  const dry = await planTask(query, tz);
+  assert.equal(dry.slots.find(slot => slot.rank === 1).rainOption, null);
+  setup(t, { data: wet(), fields: { rain_preference: 'jacket' } });
+  assert.equal((await planTask(query, tz)).slots.length, 0);
+  data.hourly.wind_gusts_10m.fill(60);
+  setup(t, { data, fields: { rain_preference: 'light' } });
+  assert.equal((await planTask(query, tz)).slots.length, 0);
+});
+
+test('dry-only and no indoor fallback survive a new chat, with a temporary exception for just one plan', async t => {
+  const data = wet();
+  data.hourly.precipitation.fill(.3);
+  setup(t, { data, fields: { rain_preference: 'dry_only', indoor_fallback: false } });
+  const first = await planTask(query, tz);
+  assert.equal(first.indoor, undefined);
+  assert.equal(first.slots.length, 0);
+  const exception = await planTask({ ...query, temporary: true, constraints: { rain_preference: 'light' } }, tz);
+  assert.equal(exception.draft, undefined);
+  assert.equal(exception.slots[0].rainOption, 'light');
+  assert.equal((await planTask(query, tz)).slots.length, 0);
+});
+
+test('preferred hours rank valid slots without turning a preference into a deadline', async t => {
+  setup(t, { fields: { preferred_start: 780, preferred_end: 900 } });
+  const result = await planTask(query, tz);
+  assert.equal(result.slots.find(slot => slot.rank === 1).start, hour(13));
+  setup(t, { fields: { preferred_start: 780, preferred_end: 900 }, record: { deadline_at: iso(hour(12)) } });
+  assert.equal((await planTask(query, tz)).slots[0].start, hour(10));
 });
 
 test('a valid time stays bookable even if weather changes its rank', async t => {

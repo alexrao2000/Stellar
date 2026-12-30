@@ -4,13 +4,13 @@
    Visibility-aware refreshes retain the page and never replace an open editor.
    Booking uses stable IDs, server versions and database conflict checks.
 */
-import { mountConnections } from './calendar-settings.js?v=8';
+import { mountConnections } from './calendar-settings.js?v=9';
 import { cachedForecast, notifyWeather, requestWeatherForecast } from './weather-background.js?v=3';
 import { dayKeyFor, describeWeather, readForecast } from './weather-model.js?v=4';
-import { durationLabel, eventLayout, indoorSession, interval, localParts, overlaps, taskDurationSeconds, taskSuggestions, taskAgendaSuggestions, addReplacementSuggestions, windowWeather, shiftDay, weekStart, zonedTime } from './calendar-model.js?v=7';
+import { durationLabel, eventLayout, indoorSession, interval, localParts, overlaps, taskDurationSeconds, taskSuggestions, taskAgendaSuggestions, addReplacementSuggestions, windowWeather, shiftDay, weekStart, zonedTime, needsWeather } from './calendar-model.js?v=8';
 import { assignTaskIcons, taskIcon } from './task-icons.js?v=1';
 import { calendarSky } from './calendar-sky.js?v=1';
-import { conditions, forecastSlices, timelineWeather, weatherSummary } from './calendar-weather.js?v=2';
+import { conditions, forecastSlices, timelineWeather, weatherSummary } from './calendar-weather.js?v=3';
 
 const boot = JSON.parse(document.getElementById('calendar-boot').textContent);
 const $ = selector => document.querySelector(selector);
@@ -102,14 +102,14 @@ function status() {
     $('#cal-weather-status').textContent = weatherError || 'Updating the saved forecast…';
     return;
   }
-  const task = plannedTask(), needsWeather = task && (task.rule.weather !== 'any' || task.rule.daylight_only);
+  const task = plannedTask(), requiresForecast = task && needsWeather(task.rule);
   if (allMode() && planningReady && eventsReady && recordsReady) {
     const missed = plans.reduce((sum, day) => sum + (day.missed?.length || 0), 0);
     $('#cal-weather-status').textContent = slotsCount() + ' suggested tasks' + (missed ? ' · ' + missed + ' without a suitable slot' : '') + (!externalReady ? ' · Provisional' : '');
     return;
   }
   $('#cal-weather-status').textContent = !planningReady ? 'Loading task planning settings…' : !task ? 'No tasks are available for planning.' :
-    !eventsReady || !recordsReady ? 'Checking Stellar events and task records…' : needsWeather && (!forecast || weatherError) ?
+    !eventsReady || !recordsReady ? 'Checking Stellar events and task records…' : requiresForecast && (!forecast || weatherError) ?
     weatherError || (!place ? 'Choose a weather location for this task.' : 'Loading the forecast required for this task…') :
     externalReady ? `${slotsCount()} suggested slots fit this task` :
     `${slotsCount()} provisional slots · ${externalError ? 'Some calendar conflicts are unverified' : 'Checking connected calendars…'}`;
@@ -118,11 +118,11 @@ function status() {
 
 function calculate() {
   const days = span(), task = plannedTask();
-  const needsWeather = task && (task.rule.weather !== 'any' || task.rule.daylight_only);
+  const requiresForecast = task && needsWeather(task.rule);
   const weather = forecast;
   if (allMode() && eventsReady && planningReady && recordsReady) {
     plans = taskAgendaSuggestions(weather, { tasks: plannedTasks, days, events, records, timeZone: tz, now: Date.now() / 1000 });
-  } else if (task && eventsReady && planningReady && recordsReady && (!needsWeather || weather)) {
+  } else if (task && eventsReady && planningReady && recordsReady && (!requiresForecast || weather)) {
     plans = taskSuggestions(weather, { task, days, events, records, timeZone: tz, now: Date.now() / 1000 });
   } else plans = days.map(day => ({ day, slots: [], reason: !planningReady ? 'Task settings unavailable' : !task ? 'No tasks available for planning' :
     !eventsReady ? 'Waiting for the Stellar calendar' : !recordsReady ? 'Task records unavailable' : 'Weather forecast required for this task' }));
@@ -657,7 +657,7 @@ restoreForecast(); remember(); render(); loadEvents(); loadPlanning(); loadRecor
 requestAnimationFrame(() => { $('#cal-scroll').scrollTop = (selectedDay === today() ? Math.max(6, localParts(Date.now() / 1000, tz).minutes / 60 - 1) : 7) * 76; });
 
 function slotDescription(slot) {
-  const duration = durationLabel(slot.end - slot.start);
+  const duration = durationLabel(slot.end - slot.start) + (slot.rainOption === 'jacket' ? ' · Bring a jacket' : slot.rainOption ? ' · Light rain possible' : '');
   return slot.rain == null ? duration + ' · within allowed hours · no calendar conflicts' :
     `${duration} · ${slot.rain}% precipitation chance · feels like ${Math.round(slot.feels * 9 / 5 + 32)}°F · gusts ${Math.round(slot.gust / 1.609344)} mph`;
 }

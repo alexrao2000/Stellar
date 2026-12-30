@@ -18,7 +18,16 @@ from .calendar_connections import _db, owner
 router = APIRouter()
 
 
-class PlanningRule(BaseModel):
+class SchedulingPreferences(BaseModel):
+    rain_preference: Literal['dry_only', 'light', 'jacket'] | None = Field(
+        None, description='Dry only, light rain acceptable, or light rain acceptable with a jacket.')
+    preferred_start: int | None = Field(None, ge=0, le=1439, description='Preferred start of the time window in local minutes. A preference, not a cutoff.')
+    preferred_end: int | None = Field(None, ge=0, le=1440, description='Preferred end of the time window in local minutes.')
+    indoor_fallback: bool | None = Field(None, description='Whether to offer indoor alternatives after outdoor options.')
+    scheduling_note: str | None = Field(None, max_length=240, description='A user-stated scheduling preference that the other fields cannot express.')
+
+
+class PlanningRule(SchedulingPreferences):
     enabled: bool = True
     duration_minutes: int = Field(default=15, ge=1, le=480)
     duration_seconds: int | None = Field(default=None, ge=1, le=28800)
@@ -77,8 +86,10 @@ def save_planning(series_id: int, body: PlanningRule, request: Request,
     current = existing[0] if existing else None
     changed = HTTPException(409, 'Planning rules changed. Ask Stellar for an updated plan.')
     values = {'rule': body.model_dump()}
-    if current and 'icon' not in body.model_fields_set:
-        values['rule']['icon'] = current['rule'].get('icon')
+    if current:
+        # Older forms and partial clients must not erase a remembered preference.
+        for key in {'icon', *SchedulingPreferences.model_fields} - body.model_fields_set:
+            values['rule'][key] = current['rule'].get(key)
     query = db.table('task_planning_rules')
     if current:
         version = current['updated_at']

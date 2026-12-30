@@ -132,7 +132,10 @@ def fixture_read(_request, args, place=None):
         return {'metric': 'weight', 'annotations': [], 'truncated': False}
     if area == 'task_planning':
         return {'tasks': [{'series_id': 44, 'title': 'Night Reading', 'updated_at': '2026-12-03T18:00:00Z',
-                           'rule': {'enabled': True, 'duration_minutes': 15, 'weather': 'any'}}]}
+                           'rule': {'enabled': True, 'duration_minutes': 15, 'weather': 'any'}},
+                          {'series_id': 45, 'title': 'Run', 'updated_at': '2026-12-03T18:00:00Z',
+                           'rule': {'enabled': True, 'duration_minutes': 10, 'weather': 'dry',
+                                    'rain_preference': 'dry_only', 'preferred_start': 480}}]}
     if area == 'task_settings':
         return {'tasks': [{'id': 44, 'series_id': 44, 'title': 'Night Reading', 'optional': False,
                            'deadline_minutes': 1380, 'starts_on': '2026-01-01', 'ends_on': None, 'stopped': False}],

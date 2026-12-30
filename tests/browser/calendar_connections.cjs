@@ -107,11 +107,22 @@ async function check(engine, mobile) {
     await planning.getByText('9:00 AM', { exact: true }).waitFor();
     await planning.getByLabel('Duration', { exact: true }).fill('45');
     await planning.getByLabel('Weather', { exact: true }).selectOption('dry');
+    await planning.getByText('Scheduling Preferences', { exact: true }).click();
+    const rain = planning.getByLabel('Rain Preference', { exact: true });
+    await rain.selectOption('jacket');
+    await planning.getByLabel('Prefer After', { exact: true }).fill('10:00');
+    await planning.getByLabel('Scheduling Note', { exact: true }).fill('After breakfast');
+    await planning.getByText('Offer indoor alternatives', { exact: true }).click();
+    await planning.getByText('Scheduling Preferences', { exact: true }).click();
     await planning.getByText('Daylight, weather limits and buffer', { exact: true }).click();
     await planning.getByLabel('Max rain chance %', { exact: true }).fill('20');
     await planning.getByRole('button', { name: 'Save planning settings' }).click();
     await planning.getByText('Planning settings saved.', { exact: true }).waitFor();
     assert.equal(tasks[0].rule.duration_minutes, 45); assert.equal(tasks[0].rule.max_rain_percent, 20);
+    assert.equal(tasks[0].rule.rain_preference, 'jacket');
+    assert.equal(tasks[0].rule.preferred_start, 600);
+    assert.equal(tasks[0].rule.indoor_fallback, false);
+    assert.equal(tasks[0].rule.scheduling_note, 'After breakfast');
     for (const width of mobile ? [320, 390] : [1440]) {
       await page.setViewportSize({ width, height: mobile ? 844 : 1000 });
       await planning.scrollIntoViewIfNeeded();
@@ -132,6 +143,10 @@ async function check(engine, mobile) {
     await planning.getByLabel('Duration unit', { exact: true }).selectOption('seconds');
     await planning.getByLabel('Duration', { exact: true }).fill('1');
     await planning.getByLabel('Weather', { exact: true }).selectOption('any');
+    await planning.getByText('Scheduling Preferences', { exact: true }).click();
+    assert.equal(await rain.inputValue(), 'jacket');
+    await rain.selectOption('');
+    await planning.getByText('Scheduling Preferences', { exact: true }).click();
     await planning.getByText('Calendar icon', { exact: true }).click();
     await planning.getByRole('radio', { name: 'Capsule', exact: true }).check();
     assert(await planning.locator('.cal-icon-picker').evaluate(el => el.scrollWidth <= el.clientWidth + 1));

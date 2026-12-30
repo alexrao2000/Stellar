@@ -396,7 +396,7 @@ export class ChatSession {
   bookSlots = (thread: string, id: string, plan: Plan, slots: SavedSlot[]) => this.changePlan(id, 'Checking availability…', async () => {
     const indoor = slots[0]?.indoor;
     const query = indoor ? { ...plan.query, temporary: true, outdoor: false,
-      constraints: { ...plan.query.constraints, weather: 'any' as const, daylight_only: false } } : plan.query;
+      constraints: { ...plan.query.constraints, weather: 'any' as const, daylight_only: false, rain_preference: null } } : plan.query;
     const checked = await planTask(query, this.boot.tz, slots);
     let added = 0, error = '';
     for (const slot of slots) {
@@ -406,6 +406,7 @@ export class ChatSession {
           if (checked.provisional) throw new Error('All connected calendars need to sync before adding these times.');
           if (!checked.slots.some(option => option.start === slot.start && option.end === slot.end &&
               option.taskSeriesId === slot.taskSeriesId && option.taskTitle === slot.taskTitle &&
+              (!option.rainOption || option.rainOption === slot.rainOption) &&
               option.replacement?.event_id === slot.replacement?.event_id && option.replacement?.version === slot.replacement?.version)) {
             throw new Error('That time is no longer recommended. Ask for updated times.');
           }

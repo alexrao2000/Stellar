@@ -1,6 +1,6 @@
 /* Chat uses the same slot calculations as Calendar and reads only through Stellar.
    A plan can name its own place; otherwise it uses the weather city saved in Calendar. */
-import { shiftDay, taskSuggestions, taskAgendaSuggestions, addReplacementSuggestions, durationLabel, taskDurationSeconds } from './calendar-model.js?v=7';
+import { shiftDay, taskSuggestions, taskAgendaSuggestions, addReplacementSuggestions, durationLabel, taskDurationSeconds, needsWeather } from './calendar-model.js?v=8';
 import { dayKeyFor, readForecast } from './weather-model.js?v=4';
 import { requestWeatherForecast } from './weather-background.js?v=3';
 
@@ -36,11 +36,18 @@ function describeRules(rule) {
   const format = minutes => time.format(minutes * 60000);
   const hours = format(rule.earliest) + '–' + format(rule.latest) + (rule.latest <= rule.earliest || rule.latest === 1440 ? ' next day' : '');
   const weather = { any: 'Any weather', dry: 'Dry weather', sunny: 'Sunny weather' }[rule.weather];
-  const details = [durationLabel(taskDurationSeconds(rule)), hours, weather];
+  const details = [durationLabel(taskDurationSeconds(rule)), hours];
+  if (!rule.rain_preference || rule.weather === 'sunny') details.push(weather);
+  if (rule.rain_preference) details.push({ dry_only: 'Dry only', light: 'Light rain OK', jacket: 'Light rain with a jacket' }[rule.rain_preference]);
+  if (rule.preferred_start != null || rule.preferred_end != null) {
+    details.push('Prefer ' + format(rule.preferred_start ?? 0) + '–' + format(rule.preferred_end ?? 1440));
+  }
+  if (rule.indoor_fallback === false) details.push('Outdoor options only');
+  if (rule.scheduling_note) details.push(rule.scheduling_note);
   if (rule.daylight_only) details.push('Daylight only');
   if (rule.buffer_minutes) details.push(rule.buffer_minutes + ' min calendar buffer');
-  if (rule.weather !== 'any') details.push(
-    '≤' + rule.max_rain_percent + '% rain chance',
+  if (rule.weather !== 'any' || rule.rain_preference) details.push(
+    (['light', 'jacket'].includes(rule.rain_preference) ? 'Prefer ≤' : '≤') + rule.max_rain_percent + '% rain chance',
     '≤' + rule.max_wind_kph + ' km/h wind gusts',
     'Feels like ' + rule.min_temperature_c + '–' + rule.max_temperature_c + '°C',
   );
@@ -159,6 +166,9 @@ export async function planTask(query, timeZone, checking = []) {
   for (const [key, value] of Object.entries(query.constraints || {})) {
     if (value != null) rule[key] = value;
   }
+  if (query.temporary && query.constraints?.weather === 'any' && query.constraints?.daylight_only === false) {
+    rule.rain_preference = null;
+  }
   if (query.duration_seconds != null && query.duration_seconds !== taskDurationSeconds(original)) {
     rule.duration_seconds = query.duration_seconds;
     rule.duration_minutes = Math.ceil(query.duration_seconds / 60);
@@ -171,9 +181,8 @@ export async function planTask(query, timeZone, checking = []) {
     changed: Object.keys(rule).some(key => rule[key] !== original[key]), enabling: !original.enabled,
     summary: describeRules(rule),
   };
-  const needsWeather = rule.weather !== 'any' || rule.daylight_only;
   let forecast = null;
-  if (needsWeather && city) {
+  if (needsWeather(rule) && city) {
     try { forecast = readForecast(await requestWeatherForecast(city)); }
     catch { /* The task may already be done, booked, or blocked by a deadline. */ }
   }
@@ -189,7 +198,8 @@ export async function planTask(query, timeZone, checking = []) {
       day: dayKeyFor(timeZone)(Date.parse(replacement.starts_at) / 1000), version: replacement.updated_at,
       source: replacement.source || null, calendar_label: replacement.calendar_label || null, has_guests: !!replacement.has_guests } }));
   const missed = plans.filter(plan => !plan.slots.length);
-  const allowIndoor = !query.outdoor_only && !replacement && (query.outdoor || rule.weather !== 'any');
+  const outdoor = query.outdoor || rule.weather !== 'any' || rule.rain_preference;
+  const allowIndoor = !query.outdoor_only && !replacement && outdoor && rule.indoor_fallback !== false;
   const reasons = missed.slice(0, 3).map(plan => explainDay(plan, { ...task, rule }, timeZone, today, city,
     external.complete, allowIndoor));
   if (missed.length > 3) reasons.push((missed.length - 3) + ' other dates have no available time.');
@@ -197,16 +207,34 @@ export async function planTask(query, timeZone, checking = []) {
   if (!slots.length) {
     const result = empty(reasons.join('\n\n') || 'I couldn’t find a different time for this booking.', '/calendar');
     const blocked = plans[0]?.blocked;
+    if (days.length === 1 && outdoor && !replacement && !checking.length && external.complete && blocked && !blocked.unknown) {
+      // A lookahead is information only. A request for today never books tomorrow.
+      const next = await planTask({ ...query, start: shiftDay(days[0], 1), days: 6, temporary: true }, timeZone)
+        .catch(() => null);
+      const slot = next?.slots[0];
+      if (slot && !next.provisional) {
+        const when = new Intl.DateTimeFormat([], { timeZone, weekday: 'short', month: 'short', day: 'numeric',
+          hour: 'numeric', minute: '2-digit' }).format(slot.start * 1000);
+        const condition = slot.rainOption === 'jacket' ? ' in light rain with a jacket' : slot.rainOption ? ' in light rain' : '';
+        const preview = 'The next outdoor option is ' + when + condition + '.';
+        const [why, indoor] = result.text.split(' If you can do it indoors, ');
+        result.text = [why.replace(' Would you like to check another day?', ''), preview,
+          indoor ? 'If you can do it indoors, ' + indoor : ''].filter(Boolean).join(' ');
+      }
+    }
     if (days.length === 1 && allowIndoor && external.complete && blocked?.free && !blocked.unknown && !blocked.withoutBuffer) {
       result.indoor = { ...blocked.free, day: days[0], taskTitle: task.title, taskSeriesId: task.series_id, rain: null, indoor: true };
     }
     return result;
   }
   const indoor = query.temporary && query.constraints?.weather === 'any' && query.constraints?.daylight_only === false &&
-    (original.weather !== 'any' || original.daylight_only);
+    needsWeather(original);
   if (indoor) slots = slots.map(slot => ({ ...slot, indoor: true }));
   const length = durationLabel(slots[0].end - slots[0].start);
   const result = (replacement ? 'Suggested alternatives for moving ' + replacement.title + '. ' : '') + 'Here ' + (slots.length === 1 ? 'is a time' : 'are times') + ' for ' + task.title +
-    ' (' + length + ')' + (needsWeather ? ' using the forecast for ' + city.name : indoor ? ' indoors, using your usual hours' : '') + '.';
-  return { text: [...reasons, result].join('\n\n'), slots, draft, alreadySaved, provisional: !external.complete };
+    ' (' + length + ')' + (needsWeather(rule) ? ' using the forecast for ' + city.name : indoor ? ' indoors, using your usual hours' : '') + '.';
+  const best = slots.find(slot => slot.rank === 1);
+  const advice = best?.rainOption === 'jacket' ? 'Light rain is possible. Bring a jacket.' :
+    best?.rainOption === 'light' ? 'Light rain is possible in the best available window.' : '';
+  return { text: [...reasons, result, advice].filter(Boolean).join('\n\n'), slots, draft, alreadySaved, provisional: !external.complete };
 }

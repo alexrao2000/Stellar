@@ -111,9 +111,13 @@ export function makeLabels(timeZone: string) {
         const ruleNames: Record<string, string> = { enabled: 'Planning', duration_minutes: 'Minutes', duration_seconds: 'Seconds',
           earliest: 'Earliest', latest: 'Latest', weather: 'Weather', daylight_only: 'Daylight only', min_temperature_c: 'Min °C',
           max_temperature_c: 'Max °C', max_rain_percent: 'Max rain %', max_wind_kph: 'Max gust km/h', buffer_minutes: 'Buffer minutes', icon: 'Icon' };
+        Object.assign(ruleNames, { rain_preference: 'Rain', indoor_fallback: 'Indoor alternatives', preferred_start: 'Prefer after',
+          preferred_end: 'Prefer before', scheduling_note: 'Preference' });
+        const rainLabels: Record<string, string> = { jacket: 'Light rain with a jacket', light: 'Light rain OK', dry_only: 'Dry only' };
         return 'Planning rules · ' + action.title + ' · ' + Object.entries(changes).map(([key, value]) =>
           ruleNames[key] + ' ' + (value === null ? 'Default' : typeof value === 'boolean' ? value ? 'On' : 'Off' :
-            (key === 'earliest' || key === 'latest') && typeof value === 'number' ? deadline(value) : value)).join(' · ');
+            key === 'rain_preference' ? rainLabels[String(value)] :
+            ['earliest', 'latest', 'preferred_start', 'preferred_end'].includes(key) && typeof value === 'number' ? deadline(value) : value)).join(' · ');
       }
       default:
         return 'Review task change';

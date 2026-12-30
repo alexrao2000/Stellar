@@ -154,9 +154,10 @@ export function eventLayout(items, day, timeZone, hourHeight = 76) {
   return [...cards, ...callouts];
 }
 
+export const needsWeather = rule => rule.weather !== 'any' || rule.daylight_only || !!rule.rain_preference;
+
 export function windowWeather(forecast, start, end, rule) {
-  const needsWeather = rule.weather !== 'any' || rule.daylight_only;
-  if (!needsWeather) return { suitable: true, rain: null, gust: null, feels: null, sun: 0 };
+  if (!needsWeather(rule)) return { suitable: true, rain: null, gust: null, feels: null, sun: 0 };
   if (!forecast) return { suitable: null };
   const duration = end - start;
   const intervals = forecast.intervals;
@@ -176,11 +177,18 @@ export function windowWeather(forecast, start, end, rule) {
     if (start < solar.sunrise || end > solar.sunset) return { suitable: false, blockers: ['daylight'] };
   }
   const blockers = [];
-  if (rule.weather !== 'any') {
+  let rainOption = null;
+  if (rule.weather !== 'any' || rule.rain_preference) {
     if (!hours.every(hour => hour.known)) return { suitable: null };
     if (hours.some(hour => hour.blocked)) blockers.push('severe');
-    if (hours.some(hour => hour.precipitation > .1)) blockers.push('rain');
-    else if (hours.some(hour => hour.rain > rule.max_rain_percent)) blockers.push('risk');
+    const wet = hours.some(hour => hour.precipitation > (rule.rain_preference === 'dry_only' ? 0 : .1));
+    const risky = hours.some(hour => hour.rain > rule.max_rain_percent);
+    if (wet || risky) {
+      const acceptsLight = rule.weather !== 'sunny' && ['jacket', 'light'].includes(rule.rain_preference);
+      // A light-rain preference permits drizzle, never a storm or a wet hour above 0.5 mm.
+      if (acceptsLight && hours.every(hour => hour.precipitation <= .5)) rainOption = rule.rain_preference;
+      else blockers.push(wet ? 'rain' : 'risk');
+    }
     if (hours.some(hour => hour.gust > rule.max_wind_kph)) blockers.push('wind');
     if (hours.some(hour => hour.minFeels < rule.min_temperature_c)) blockers.push('cold');
     if (hours.some(hour => hour.maxFeels > rule.max_temperature_c)) blockers.push('heat');
@@ -190,7 +198,7 @@ export function windowWeather(forecast, start, end, rule) {
     (Number.isFinite(hour.sunshine) ? hour.sunshine / 3600 : 0), 0) / duration;
   if (rule.weather === 'sunny' && sun < .35) blockers.push('sunshine');
   if (blockers.length) return { suitable: false, blockers };
-  return { suitable: true, sun, rain: Math.max(...hours.map(hour => hour.rain)),
+  return { suitable: true, sun, rainOption, rain: Math.max(...hours.map(hour => hour.rain)),
     gust: Math.max(...hours.map(hour => hour.gust)),
     feels: hours.reduce((sum, hour) => sum + hour.minFeels + hour.maxFeels, 0) / (hours.length * 2) };
 }
@@ -198,7 +206,6 @@ export function windowWeather(forecast, start, end, rule) {
 export function taskSuggestions(forecast, { task, days, events, records = {}, timeZone, now, checking = [] }) {
   const rule = task.rule, duration = taskDurationSeconds(rule);
   const busy = events.filter(event => event.blocks_time !== false).map(interval);
-  const needsWeather = rule.weather !== 'any' || rule.daylight_only;
   const matches = event => event.task_series_id != null && String(event.task_series_id) === String(task.series_id) ||
     (task.titles || [task.title]).includes(event.task_title);
   return days.map(day => {
@@ -220,7 +227,7 @@ export function taskSuggestions(forecast, { task, days, events, records = {}, ti
     const failures = new Set();
     for (let start = earliest; start + duration <= cutoff; start += 300) {
       const end = start + duration;
-      const { suitable, rain, gust, feels, sun, blockers } = windowWeather(forecast, start, end, rule);
+      const { suitable, rain, gust, feels, sun, blockers, rainOption } = windowWeather(forecast, start, end, rule);
       const padding = rule.buffer_minutes * 60;
       if (busy.some(event => overlaps({ start: start - padding, end: end + padding }, event))) {
         if (suitable) {
@@ -234,13 +241,21 @@ export function taskSuggestions(forecast, { task, days, events, records = {}, ti
       if (suitable === null) blocked.unknown = true;
       for (const cause of blockers || []) failures.add(cause);
       if (!suitable) continue;
-      const score = needsWeather && rule.weather !== 'any' ? sun * 35 - rain * 1.5 - gust * .3 - Math.abs(feels - 15) * .8 : 0;
-      candidates.push({ day, start, end, rain, gust, feels, sun, score, taskTitle: row.title, taskSeriesId: task.series_id });
+      const score = rule.weather !== 'any' || rule.rain_preference ? sun * 35 - rain * 1.5 - gust * .3 - Math.abs(feels - 15) * .8 : 0;
+      let preferred = false;
+      if (rule.preferred_start != null || rule.preferred_end != null) {
+        const from = rule.preferred_start ?? 0, until = rule.preferred_end ?? 1440;
+        const minute = localParts(start, timeZone).minutes;
+        const offset = (minute - from + 1440) % 1440;
+        preferred = offset + duration / 60 <= ((until - from + 1440) % 1440 || 1440);
+      }
+      candidates.push({ day, start, end, rain, gust, feels, sun, score, preferred, rainOption, taskTitle: row.title, taskSeriesId: task.series_id });
     }
     while (chosen.length < 3) {
       const distance = slot => chosen.length ? Math.min(...chosen.map(other => Math.abs(slot.start - other.start))) : 0;
       const eligible = candidates.filter(slot => !chosen.includes(slot) && (!chosen.length || distance(slot) >= Math.max(3600, duration)));
-      eligible.sort((a, b) => b.score - a.score || distance(b) - distance(a) || a.start - b.start);
+      eligible.sort((a, b) => Number(!!a.rainOption) - Number(!!b.rainOption) ||
+        Number(b.preferred) - Number(a.preferred) || b.score - a.score || distance(b) - distance(a) || a.start - b.start);
       if (!eligible.length) break;
       chosen.push(eligible[0]);
     }
@@ -248,7 +263,7 @@ export function taskSuggestions(forecast, { task, days, events, records = {}, ti
     const checked = candidates.filter(slot => checking.some(saved => saved.start === slot.start && saved.end === slot.end));
     return { day, matches: checked, blocked: chosen.length ? null : blocked, slots: chosen.map((slot, i) => ({ ...slot, rank: i + 1 })).sort((a, b) => a.start - b.start),
       reason: blocked.unknown ? 'Waiting for the weather forecast' :
-        needsWeather ? 'No free slot meets this task’s time and weather settings' : 'No free slot within this task’s allowed hours' };
+        needsWeather(rule) ? 'No free slot meets this task’s time and weather settings' : 'No free slot within this task’s allowed hours' };
   });
 }
 

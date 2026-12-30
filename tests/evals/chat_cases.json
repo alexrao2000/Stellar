@@ -20,6 +20,21 @@
     "plan": {"task": "Run", "duration_seconds": 1020, "start": "2026-12-06", "days": 5, "outdoor": true}
   },
   {
+    "id": "remember-scheduling-opinion",
+    "level": "routine",
+    "prompt": "For future runs, light rain is fine if I bring a jacket. Keep my preferred hours.",
+    "reads": ["task_planning"],
+    "actions": [{"kind": "planning_edit", "series_id": 45, "title": "Run", "expected_version": "2026-12-03T18:00:00Z",
+      "changes": {"rain_preference": "jacket"}}]
+  },
+  {
+    "id": "recall-scheduling-opinion",
+    "level": "routine",
+    "prompt": "What did I say about running in the rain?",
+    "reads": ["task_planning"],
+    "text": ["dry|avoid|no rain"]
+  },
+  {
     "id": "rain-all-day-check",
     "level": "routine",
     "prompt": "It looks like rain all day. Can I still fit a 10-minute outdoor run today before 5 PM?",

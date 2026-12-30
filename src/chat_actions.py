@@ -108,7 +108,7 @@ class MetricNoteRemove(BaseModel):
     end_day: date
 
 
-class PlanningEdits(ExplicitFields):
+class PlanningEdits(ExplicitFields, planning.SchedulingPreferences):
     enabled: bool | None = None
     duration_minutes: int | None = Field(None, ge=1, le=480)
     duration_seconds: int | None = Field(None, ge=1, le=28800)
@@ -125,7 +125,8 @@ class PlanningEdits(ExplicitFields):
 
     @model_validator(mode='after')
     def non_null_edits(self):
-        if any(getattr(self, key) is None for key in self.model_fields_set - {'icon', 'duration_seconds'}):
+        clearable = {'icon', 'duration_seconds', *planning.SchedulingPreferences.model_fields}
+        if any(getattr(self, key) is None for key in self.model_fields_set - clearable):
             raise ValueError('Specify concrete planning values.')
         return self
 

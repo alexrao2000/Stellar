@@ -1,7 +1,7 @@
 /* Calendar permissions are chosen before OAuth. Read-only is the suggested
    default; upgrading requires a new authorization. Task planning is enabled by default and
    saved by task series, independently from historic completion settings. */
-import { taskDurationSeconds } from './calendar-model.js?v=7';
+import { taskDurationSeconds } from './calendar-model.js?v=8';
 import { assignTaskIcons, taskIcon, taskIconChoices } from './task-icons.js?v=1';
 
 const node = (tag, text, className) => { const el = document.createElement(tag); if (text != null) el.textContent = text; if (className) el.className = className; return el; };
@@ -220,6 +220,24 @@ function mountPlanningEditor(host) {
     weather.append(new Option('Any weather', 'any'), new Option('Dry', 'dry'), new Option('Sunny and dry', 'sunny'));
     weather.value = rule.weather;
     form.append(field('Weather', weather));
+    const preferences = node('details', null, 'cal-connection-card');
+    preferences.append(node('summary', 'Scheduling Preferences'));
+    const choices = node('div', null, 'planning-options');
+    const rain = node('select');
+    rain.name = 'rain_preference';
+    rain.append(new Option('Use Weather Setting', ''), new Option('Dry Only', 'dry_only'),
+      new Option('Light Rain Is Fine', 'light'), new Option('Light Rain With a Jacket', 'jacket'));
+    rain.value = rule.rain_preference || '';
+    const preferred = node('div', null, 'cal-weather-limits');
+    const preferredTime = (label, key) => field(label, input('time', rule[key] == null ? '' : clock(rule[key]), key));
+    preferred.append(preferredTime('Prefer After', 'preferred_start'), preferredTime('Prefer Before', 'preferred_end'));
+    const note = input('text', rule.scheduling_note || '', 'scheduling_note');
+    note.maxLength = 240;
+    choices.append(field('Rain Preference', rain), preferred,
+      choice('Offer indoor alternatives', rule.indoor_fallback !== false, 'indoor_fallback'),
+      field('Scheduling Note', note));
+    preferences.append(choices);
+    form.append(preferences);
     const advanced = node('details', null, 'cal-connection-card');
     advanced.append(node('summary', 'Daylight, weather limits and buffer'));
     const options = node('div', null, 'planning-options');
@@ -230,7 +248,10 @@ function mountPlanningEditor(host) {
       number('Maximum feels-like °F', 'max_temperature_c', -40, 122, fahrenheit),
       number('Max rain chance %', 'max_rain_percent', 0, 100),
       number('Max gusts mph', 'max_wind_kph', 0, 74, value => Math.round(value / 1.609344)));
-    weather.onchange = () => { limits.hidden = weather.value === 'any'; };
+    weather.onchange = rain.onchange = () => {
+      limits.hidden = weather.value === 'any' && !rain.value;
+      rain.disabled = weather.value === 'sunny';
+    };
     weather.onchange();
     options.append(limits, number('Free time before and after (minutes)', 'buffer_minutes', 0, 120));
     advanced.append(options);
@@ -259,10 +280,18 @@ function mountPlanningEditor(host) {
         max_rain_percent: get('max_rain_percent'),
         max_wind_kph: get('max_wind_kph', value => Math.round(Number(value) * 1.609344)),
         buffer_minutes: get('buffer_minutes'),
+        rain_preference: rain.value || null,
+        preferred_start: controls.preferred_start.value ? minutes(controls.preferred_start.value) : null,
+        preferred_end: controls.preferred_end.value ? minutes(controls.preferred_end.value) : null,
+        indoor_fallback: controls.indoor_fallback.checked ? null : false,
+        scheduling_note: note.value.trim() || null,
       };
       submit.disabled = true;
       try {
-        await api('/api/calendar/task-planning/' + task.series_id, 'PUT', body);
+        const version = encodeURIComponent(task.updated_at || 'new');
+        const result = await api('/api/calendar/task-planning/' + task.series_id + '?expected_version=' + version, 'PUT', body);
+        task.updated_at = result.updated_at;
+        task.rule = result.rule;
         announce('planning-changed');
         status.textContent = 'Planning settings saved.';
       } catch (error) {

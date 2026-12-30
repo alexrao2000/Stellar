@@ -47,7 +47,7 @@ def test_metric_note_is_bound_to_the_selected_graph(monkeypatch):
 
 def test_planning_patch_preserves_existing_restrictions(monkeypatch):
     client = setup(monkeypatch)
-    original = actions.planning.PlanningRule(duration_minutes=10, weather='dry', daylight_only=True)
+    original = actions.planning.PlanningRule(duration_minutes=10, weather='dry', daylight_only=True, rain_preference='jacket')
     version = '2026-12-03T18:00:00Z'
     monkeypatch.setattr(actions.planning, 'planning', lambda *_: {'tasks': [
         {'series_id': 4, 'title': 'Run', 'rule': original.model_dump(), 'updated_at': version}]})
@@ -58,6 +58,16 @@ def test_planning_patch_preserves_existing_restrictions(monkeypatch):
     assert response.status_code == 200, response.text
     assert saves[0][1].duration_seconds == 1
     assert saves[0][1].weather == 'dry' and saves[0][1].daylight_only
+    assert saves[0][1].rain_preference == 'jacket'
+    response = client.post('/api/chat/manage', json={'kind': 'planning_edit', 'series_id': 4, 'title': 'Run',
+        'expected_version': version, 'changes': {'rain_preference': 'dry_only', 'preferred_start': 480,
+        'preferred_end': 720, 'indoor_fallback': False, 'scheduling_note': 'Prefer a quiet route'}})
+    assert response.status_code == 200
+    assert saves[-1][1].rain_preference == 'dry_only'
+    assert saves[-1][1].preferred_start == 480 and saves[-1][1].preferred_end == 720
+    assert saves[-1][1].indoor_fallback is False
+    assert saves[-1][1].scheduling_note == 'Prefer a quiet route'
+    assert saves[-1][1].duration_minutes == 10
 
 
 def test_read_only_connected_event_cannot_be_edited(monkeypatch):
