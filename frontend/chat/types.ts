@@ -70,6 +70,8 @@ export interface PlanQuery {
   duration_seconds?: number | null;
   start?: string | null;
   outdoor?: boolean;
+  outdoor_only?: boolean;
+  temporary?: boolean;
   location?: string | null;
   constraints?: { [Key in keyof Constraints]?: Constraints[Key] | null } | null;
 }
@@ -83,6 +85,7 @@ export interface RuleDraft {
   updatedAt?: string | null;
 }
 export interface Slot {
+  indoor?: boolean;
   day: string;
   start: number;
   end: number;
@@ -93,6 +96,7 @@ export interface Slot {
 }
 export interface SavedSlot extends Slot { id: string; saved?: boolean }
 export interface PlanResult {
+  indoor?: Slot;
   text?: string;
   slots: Slot[];
   draft?: RuleDraft;
@@ -100,7 +104,8 @@ export interface PlanResult {
   provisional?: boolean;
   href?: '/tasks' | '/calendar';
 }
-export interface Plan extends Omit<PlanResult, 'text' | 'slots' | 'alreadySaved'> {
+export interface Plan extends Omit<PlanResult, 'text' | 'slots' | 'alreadySaved' | 'indoor'> {
+  indoor?: SavedSlot;
   query: PlanQuery;
   slots: SavedSlot[];
   rulesSaved?: boolean;

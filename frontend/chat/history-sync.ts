@@ -20,6 +20,7 @@ function mergeMessage(local: Message, remote: Message): Message {
   if (local.plan && remote.plan) {
     const saved = new Set(remote.plan.slots.filter(slot => slot.saved).map(slot => slot.id));
     result.plan = { ...local.plan, rulesSaved: local.plan.rulesSaved || remote.plan.rulesSaved,
+      indoor: remote.plan.indoor?.saved ? remote.plan.indoor : local.plan.indoor,
       slots: local.plan.slots.map(slot => saved.has(slot.id) ? { ...slot, saved: true } : slot) };
   }
   return result;

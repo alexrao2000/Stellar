@@ -2,7 +2,7 @@
    dates. Precipitation codes and probabilities refer to the preceding hour;
    cloud codes describe the instant. Missing intervals stay visibly neutral. */
 import { daylightAt } from './weather-model.js?v=4';
-import { localParts, shiftDay, zonedTime } from './calendar-model.js?v=6';
+import { localParts, shiftDay, zonedTime } from './calendar-model.js?v=7';
 
 export const conditions = {
   sun: { label: 'Sunny', icon: '☀︎', color: '#e4c18a' },

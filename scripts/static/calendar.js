@@ -4,13 +4,13 @@
    Visibility-aware refreshes retain the page and never replace an open editor.
    Booking uses stable IDs, server versions and database conflict checks.
 */
-import { mountConnections } from './calendar-settings.js?v=7';
+import { mountConnections } from './calendar-settings.js?v=8';
 import { cachedForecast, notifyWeather, requestWeatherForecast } from './weather-background.js?v=3';
 import { dayKeyFor, describeWeather, readForecast } from './weather-model.js?v=4';
-import { durationLabel, eventLayout, interval, localParts, overlaps, taskDurationSeconds, taskSuggestions, taskAgendaSuggestions, addReplacementSuggestions, windowWeather, shiftDay, weekStart, zonedTime } from './calendar-model.js?v=6';
+import { durationLabel, eventLayout, indoorSession, interval, localParts, overlaps, taskDurationSeconds, taskSuggestions, taskAgendaSuggestions, addReplacementSuggestions, windowWeather, shiftDay, weekStart, zonedTime } from './calendar-model.js?v=7';
 import { assignTaskIcons, taskIcon } from './task-icons.js?v=1';
 import { calendarSky } from './calendar-sky.js?v=1';
-import { conditions, forecastSlices, timelineWeather, weatherSummary } from './calendar-weather.js?v=1';
+import { conditions, forecastSlices, timelineWeather, weatherSummary } from './calendar-weather.js?v=2';
 
 const boot = JSON.parse(document.getElementById('calendar-boot').textContent);
 const $ = selector => document.querySelector(selector);
@@ -145,7 +145,7 @@ function taskForEvent(event) {
 }
 function weatherRisk(event) {
   const task = taskForEvent(event), range = interval(event);
-  return task?.rule.enabled && range.start > Date.now() / 1000 && !isDone(event) &&
+  return task?.rule.enabled && !indoorSession(event) && range.start > Date.now() / 1000 && !isDone(event) &&
     windowWeather(forecast, range.start, range.end, task.rule).suitable === false;
 }
 function conflicted(event) { return ['run', 'task'].includes(event.kind) && events.some(other => other.id !== event.id && other.blocks_time !== false && overlaps(interval(event), interval(other))); }

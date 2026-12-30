@@ -321,6 +321,7 @@ export class ChatSession {
           ...(plan?.draft ? [plan.draft.title + ' planning rules (' + (plan.rulesSaved ? 'saved' : 'preview') + '): ' +
             plan.draft.summary.join(', ')] : []),
           ...(plan?.slots || []).map(slot => this.labels.slot(slot) + (slot.saved ? ' (added to Calendar)' : ' (suggested)')),
+          ...(plan?.indoor ? [this.labels.slot(plan.indoor) + (plan.indoor.saved ? ' (indoor session booked)' : ' (indoor option only)')] : []),
         ].join('\n');
         return { role, content: (history ? content + '\n' + history : content).slice(0, 3000) };
       });
@@ -340,6 +341,7 @@ export class ChatSession {
         this.streamUpdate(id, stream, { type: 'tool', id: eventId, label, status: 'done' });
         content = result.text ?? '';
         plan = { query: data.plan, draft: result.draft, href: result.href, provisional: result.provisional,
+          indoor: result.indoor && { ...result.indoor, id: crypto.randomUUID() },
           slots: result.slots.map(slot => ({ ...slot, id: crypto.randomUUID() })) };
       }
       await this.finish(id, stream, content);
@@ -392,7 +394,10 @@ export class ChatSession {
   });
 
   bookSlots = (thread: string, id: string, plan: Plan, slots: SavedSlot[]) => this.changePlan(id, 'Checking availability…', async () => {
-    const checked = await planTask(plan.query, this.boot.tz, slots);
+    const indoor = slots[0]?.indoor;
+    const query = indoor ? { ...plan.query, temporary: true, outdoor: false,
+      constraints: { ...plan.query.constraints, weather: 'any' as const, daylight_only: false } } : plan.query;
+    const checked = await planTask(query, this.boot.tz, slots);
     let added = 0, error = '';
     for (const slot of slots) {
       if (this.signedOut) return;
@@ -407,10 +412,12 @@ export class ChatSession {
           const starts_at = new Date(slot.start * 1000).toISOString(), ends_at = new Date(slot.end * 1000).toISOString();
           if (slot.replacement) {
             await writeProposal({ id: slot.id, kind: 'calendar_edit', ...slot.replacement, changes: { starts_at, ends_at } });
-          } else await writeReservation(slot.id, slot.taskTitle, slot.taskSeriesId, starts_at, ends_at);
+          } else await writeReservation(slot.id, slot.taskTitle, slot.taskSeriesId, starts_at, ends_at, slot.indoor);
           saved('stellar:calendar:changed', Date.now() + ':' + slot.id);
         }
-        this.updatePlan(thread, id, latest => ({ ...latest, slots: latest.slots.map(option =>
+        this.updatePlan(thread, id, latest => ({ ...latest,
+          indoor: latest.indoor?.id === slot.id ? { ...latest.indoor, saved: true } : latest.indoor,
+          slots: latest.slots.map(option =>
           option.id === slot.id ? { ...option, saved: true } : option) }));
         added += 1;
       } catch (failure) {

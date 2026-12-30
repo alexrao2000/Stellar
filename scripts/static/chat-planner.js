@@ -1,6 +1,6 @@
 /* Chat uses the same slot calculations as Calendar and reads only through Stellar.
    A plan can name its own place; otherwise it uses the weather city saved in Calendar. */
-import { shiftDay, taskSuggestions, taskAgendaSuggestions, addReplacementSuggestions, durationLabel, taskDurationSeconds } from './calendar-model.js?v=6';
+import { shiftDay, taskSuggestions, taskAgendaSuggestions, addReplacementSuggestions, durationLabel, taskDurationSeconds } from './calendar-model.js?v=7';
 import { dayKeyFor, readForecast } from './weather-model.js?v=4';
 import { requestWeatherForecast } from './weather-background.js?v=3';
 
@@ -47,6 +47,51 @@ function describeRules(rule) {
   return details;
 }
 
+function explainDay(plan, task, timeZone, today, city, complete, outdoor) {
+  const { day, reason, blocked } = plan;
+  const date = day === today ? 'today' : new Intl.DateTimeFormat([], {
+    timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric',
+  }).format(new Date(day + 'T12:00:00Z'));
+  const clock = new Intl.DateTimeFormat([], { timeZone, hour: 'numeric', minute: '2-digit' });
+  const at = seconds => clock.format(seconds * 1000);
+  const name = task.title;
+  if (reason === 'Task recorded') return name + ' is already recorded ' + date + '.';
+  if (reason === 'Task scheduled') return name + ' is already booked ' + date + '.';
+  if (reason === 'Not scheduled this day') return name + ' isn’t due ' + date + '.';
+  if (!blocked) return name + ' on ' + date + ' needs a different time window because the clocks change.';
+  const { free, cutoff, earliest, deadline, withoutBuffer, unknown, weather, conflicts } = blocked;
+  const duration = durationLabel(taskDurationSeconds(task.rule));
+  if (earliest + taskDurationSeconds(task.rule) > cutoff) {
+    const limit = deadline ? 'deadline' : 'allowed window';
+    if (earliest >= cutoff) return 'The ' + limit + ' for ' + name + ' ends at ' + at(cutoff) + ' ' + date + '. Try the next eligible day.';
+    return name + ' needs ' + duration + ' ' + date + ', but only ' + durationLabel(Math.floor(cutoff - earliest)) +
+      ' fit before the ' + limit + ' at ' + at(cutoff) + '. Could you shorten it or move the cutoff?';
+  }
+  if (withoutBuffer && complete) {
+    return name + ' fits ' + date + ' at ' + at(withoutBuffer.start) + ' only without the ' +
+      task.rule.buffer_minutes + '-minute buffer. Would you like to adjust the buffer for this session?';
+  }
+  if (!free) return 'Your calendar has no opening for ' + name + ' ' + date + ' that fits ' + duration +
+    ' before ' + at(cutoff) + '. ' + (deadline ? 'Could you move a commitment or shorten the session?' :
+      'Would you like to look outside the current hours?');
+  if (unknown) return 'I can’t verify the weather for ' + name + ' ' + date + '. ' +
+    (city ? 'Try refreshing the forecast for ' + city.name + '.' : 'Choose a weather city in Calendar.');
+  const temperature = value => new Intl.NumberFormat([], { maximumFractionDigits: 1 }).format(value);
+  const limits = {
+    severe: 'severe weather', rain: 'rain', risk: 'rain chances above ' + task.rule.max_rain_percent + '%',
+    wind: 'gusts above ' + task.rule.max_wind_kph + ' km/h', cold: 'cold below ' + temperature(task.rule.min_temperature_c) + ' °C',
+    heat: 'heat above ' + temperature(task.rule.max_temperature_c) + ' °C', sunshine: 'too little sunshine', daylight: 'limited daylight',
+  };
+  const causes = weather.map(key => limits[key]);
+  const why = new Intl.ListFormat('en', { type: 'conjunction' }).format(causes);
+  const obstacle = conflicts ? 'The times with suitable weather overlap other commitments. ' : '';
+  const alternative = outdoor && complete
+    ? ' If you can do it indoors, ' + at(free.start) + '–' + at(free.end) + ' is free.'
+    : ' Would you like to check another day?';
+  return obstacle + 'For ' + name + ' ' + date + ', ' + why + ' rule' + (causes.length === 1 ? 's' : '') +
+    ' out the remaining openings' + (city ? ' in ' + city.name : '') + '.' + alternative;
+}
+
 export async function planTask(query, timeZone, checking = []) {
   const now = Date.now() / 1000;
   const today = dayKeyFor(timeZone)(now);
@@ -89,9 +134,13 @@ export async function planTask(query, timeZone, checking = []) {
     const plans = taskAgendaSuggestions(forecast, input);
     addReplacementSuggestions(forecast, { ...input, plans, onePerEvent: true });
     const slots = plans.flatMap(plan => plan.slots);
-    const missed = plans.flatMap(plan => plan.missed || []);
-    return { text: slots.length + ' compatible task times' + (missed.length ? '. Could not fit: ' + [...new Set(missed)].join(', ') : '.') +
-      (!external.complete ? ' Some connected calendars could not be checked.' : ''),
+    const missed = plans.flatMap(plan => plan.failures);
+    const explanations = missed.slice(0, 3).map(({ task, result }) =>
+      explainDay(result, task, timeZone, today, city, external.complete, task.rule.weather !== 'any'));
+    const summary = slots.length ? 'I found ' + slots.length + ' compatible ' + (slots.length === 1 ? 'time.' : 'times.') :
+      missed.length ? '' : 'There are no remaining tasks to schedule in this range.';
+    return { text: [summary, ...explanations, missed.length > 3 ? (missed.length - 3) + ' more task dates need review in Calendar.' : '',
+      !external.complete ? 'Some connected calendars could not be checked.' : ''].filter(Boolean).join('\n\n'),
       slots, alreadySaved, provisional: !external.complete, href: '/calendar' };
   }
   const task = findTask(planning.tasks, query.task);
@@ -117,37 +166,47 @@ export async function planTask(query, timeZone, checking = []) {
   const windowSeconds = ((rule.latest - rule.earliest + 1440) % 1440 || 1440) * 60;
   if (taskDurationSeconds(rule) > windowSeconds) return empty('The task takes longer than the allowed hours. Give me a wider window or a shorter duration.');
   if (rule.min_temperature_c > rule.max_temperature_c) return empty('The minimum temperature needs to be at or below the maximum. Give me an updated range.');
-  if (!checking.length) draft = {
+  if (!checking.length && !query.temporary) draft = {
     seriesId: task.series_id, title: task.title, rule, updatedAt: task.updated_at,
     changed: Object.keys(rule).some(key => rule[key] !== original[key]), enabling: !original.enabled,
     summary: describeRules(rule),
   };
   const needsWeather = rule.weather !== 'any' || rule.daylight_only;
-  if (needsWeather && !city) return empty('Choose a weather city in Calendar so I can find a time for ' + task.title + '.', '/calendar');
   let forecast = null;
-  if (needsWeather) {
+  if (needsWeather && city) {
     try { forecast = readForecast(await requestWeatherForecast(city)); }
-    catch { return empty('The forecast for ' + city.name + ' couldn’t load. Try again before choosing a time for ' + task.title + '.', '/calendar'); }
+    catch { /* The task may already be done, booked, or blocked by a deadline. */ }
   }
-  const plans = taskSuggestions(forecast, { task: { ...task, rule }, days, events: combined.filter(event => event.id !== replacement?.id),
-    records: records.days, timeZone, now: Date.now() / 1000 });
+  const input = { task: { ...task, rule }, days, events: combined.filter(event => event.id !== replacement?.id),
+    records: records.days, timeZone, now: Date.now() / 1000, checking };
+  const plans = taskSuggestions(forecast, input);
   let slots = plans.flatMap(plan => [...plan.slots].sort((a, b) => a.rank - b.rank)
     .slice(0, days.length === 1 ? 3 : 1));
+  // A newly higher ranked time should not invalidate a still-viable booking.
+  if (checking.length) slots = plans.flatMap(plan => plan.matches);
   if (replacement) slots = slots.filter(slot => slot.start !== Date.parse(replacement.starts_at) / 1000)
     .map(slot => ({ ...slot, replacement: { event_id: replacement.id, title: replacement.title,
       day: dayKeyFor(timeZone)(Date.parse(replacement.starts_at) / 1000), version: replacement.updated_at,
       source: replacement.source || null, calendar_label: replacement.calendar_label || null, has_guests: !!replacement.has_guests } }));
-  const todayPlan = plans.find(plan => plan.day === today);
-  const todayText = todayPlan?.reason === 'Task recorded' ? task.title + ' is already recorded today. ' :
-    todayPlan?.reason === 'Task scheduled' ? task.title + ' is already booked today. ' : '';
+  const missed = plans.filter(plan => !plan.slots.length);
+  const allowIndoor = !query.outdoor_only && !replacement && (query.outdoor || rule.weather !== 'any');
+  const reasons = missed.slice(0, 3).map(plan => explainDay(plan, { ...task, rule }, timeZone, today, city,
+    external.complete, allowIndoor));
+  if (missed.length > 3) reasons.push((missed.length - 3) + ' other dates have no available time.');
+  if (!external.complete) reasons.push('Some connected calendars couldn’t sync. Availability is unconfirmed.');
   if (!slots.length) {
-    const reason = plans.every(plan => plan.reason === 'Task recorded' || plan.reason === 'Task scheduled')
-      ? 'It’s recorded or booked on all days checked.' : 'I couldn’t find a free time that fits the task’s ' +
-        (needsWeather ? 'hours and forecast.' : 'allowed hours.');
-    return empty(todayText + reason + (external.complete ? '' : ' Some connected calendars couldn’t sync.'), '/calendar');
+    const result = empty(reasons.join('\n\n') || 'I couldn’t find a different time for this booking.', '/calendar');
+    const blocked = plans[0]?.blocked;
+    if (days.length === 1 && allowIndoor && external.complete && blocked?.free && !blocked.unknown && !blocked.withoutBuffer) {
+      result.indoor = { ...blocked.free, day: days[0], taskTitle: task.title, taskSeriesId: task.series_id, rain: null, indoor: true };
+    }
+    return result;
   }
+  const indoor = query.temporary && query.constraints?.weather === 'any' && query.constraints?.daylight_only === false &&
+    (original.weather !== 'any' || original.daylight_only);
+  if (indoor) slots = slots.map(slot => ({ ...slot, indoor: true }));
   const length = durationLabel(slots[0].end - slots[0].start);
-  const result = (replacement ? 'Suggested alternatives for moving ' + replacement.title + '. ' : '') + todayText + 'Here ' + (slots.length === 1 ? 'is a time' : 'are times') + ' for ' + task.title +
-    ' (' + length + ')' + (needsWeather ? ' using the forecast for ' + city.name : '') + '.';
-  return { text: result, slots, draft, alreadySaved, provisional: !external.complete };
+  const result = (replacement ? 'Suggested alternatives for moving ' + replacement.title + '. ' : '') + 'Here ' + (slots.length === 1 ? 'is a time' : 'are times') + ' for ' + task.title +
+    ' (' + length + ')' + (needsWeather ? ' using the forecast for ' + city.name : indoor ? ' indoors, using your usual hours' : '') + '.';
+  return { text: [...reasons, result].join('\n\n'), slots, draft, alreadySaved, provisional: !external.complete };
 }

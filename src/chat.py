@@ -296,6 +296,8 @@ class TaskPlan(BaseModel):
     start: date | None = None
     days: int = Field(3, ge=1, le=7)
     outdoor: bool = False
+    outdoor_only: bool | None = Field(None, description='The user explicitly rules out indoor alternatives.')
+    temporary: bool | None = Field(None, description='Use these constraints only for this plan. Do not propose saving them as recurring rules.')
     location: Annotated[str, StringConstraints(min_length=2, max_length=100, strip_whitespace=True)] | None = Field(
         None, description='A city or postal code the user names for this plan. Omit to use the saved weather city.')
     constraints: TaskPlanConstraints | None = None
@@ -364,6 +366,13 @@ date. Translate duration into seconds and stated allowed hours into local minute
 after midnight. Include only constraints the user states, carrying forward relevant
 constraints when revising a proposal. For a clearly outdoor activity such as a run,
 set outdoor=true. For an explicitly indoor activity use weather=any and daylight_only=false.
+When asked whether a task still fits despite rain, a busy day or a missed window,
+use plan_task to check actual openings. Respect explicit limits. Set temporary=true
+for a one-time exception, such as a treadmill session today, or when the user asks
+to keep their existing rules. An indoor option depends on access to an indoor space.
+Never infer consent to book or change rules from a question. For follow-ups, carry
+forward the task, duration and dates unless the user changes them.
+Use outdoor_only=true when the user explicitly excludes indoor alternatives.
 Use the task's short name such as Run. Only draft a booking directly when the user
 supplies the exact time and wants to reserve it. For that, use the existing
 series ID, exact title and offset-aware times. For

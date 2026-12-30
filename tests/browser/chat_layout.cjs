@@ -8,6 +8,7 @@ const shortTitle = 'Walk and Reading Plan';
 const reply = 'There’s room for a walk at 3 PM. I’d leave the time after it open for reading.';
 const formattedReply = `${reply}\n\n## Plan\n\n- **Walk first**\n- Read on the way\n\n[Library](/calendar)\n\n<em>example tag</em>\n\n![A photo](https://invalid.test/pixel)`;
 const planPrompt = 'When can I do my ten-minute run each day after 8:30 AM? Leave a five-minute buffer.';
+const rainPrompt = 'Can I still run if it rains all day Friday?';
 const iso = value => new Date(value * 1000).toISOString();
 
 async function check(engine, mobile) {
@@ -120,6 +121,9 @@ async function check(engine, mobile) {
         }
         if (sends.at(-1).messages.at(-1).content === managementPrompt)
           return route.fulfill({ json: { text: 'Review these changes.', actions: managementActions } });
+        if (sends.at(-1).messages.at(-1).content === rainPrompt) return route.fulfill({ json: {
+          text: '', actions: [], plan: { task: 'Run', duration_seconds: 600, start: '2026-11-20', days: 1, outdoor: true },
+        } });
         if (sends.at(-1).messages.at(-1).content === planPrompt) return route.fulfill({ json: {
           text: '', actions: [], plan: { task: 'Run', duration_seconds: 600, start: null, days: 7, outdoor: true,
             constraints: { earliest: 510, buffer_minutes: 5 } },
@@ -148,6 +152,7 @@ async function check(engine, mobile) {
           '2026-11-17': [{ title: 'Run', is_completed: false }],
           '2026-11-18': [{ title: 'Run', is_completed: false }],
           '2026-11-19': [{ title: 'Run', is_completed: false }],
+          '2026-11-20': bookings.length >= 3 ? [{ title: 'Run', is_completed: false }] : [],
         } } });
         if (url.pathname === '/api/calendar/task-planning') return route.fulfill({ json: { tasks: [{ title: 'Run', titles: ['Run'],
           series_id: 42, starts_on: '2026-11-01', rule, updated_at: ruleVersion,
@@ -520,6 +525,22 @@ async function check(engine, mobile) {
     assert.equal(managementWrites[2].after_id, 102);
     assert.deepEqual(managementWrites[3], managementActions[3]);
     assert.equal(await page.locator('.chat-action').filter({ hasText: 'Applied' }).count(), 4);
+    await page.evaluate(() => {
+      const cache = JSON.parse(localStorage.getItem('stellar:weather:forecast'));
+      cache.data.hourly.precipitation.fill(2);
+      localStorage.setItem('stellar:weather:forecast', JSON.stringify(cache));
+    });
+    await composer.fill(rainPrompt);
+    await send.click();
+    const indoor = page.getByRole('button', { name: 'Add Indoor Session' });
+    await indoor.waitFor();
+    assert.equal(bookings.length, 3);
+    await indoor.click();
+    await page.getByText('Indoor Session Added').waitFor();
+    assert.equal(bookings.length, 4);
+    assert.equal(bookings.at(-1).title, 'Run (Indoors)');
+    assert.equal(bookings.at(-1).task_title, 'Run');
+    assert.equal(ruleWrites.length, 1, 'An indoor session does not change recurring weather settings');
     assert.deepEqual(errors, []);
     console.log(`${engine}: chat, planning rules, calendar booking and mini chat passed`);
   } finally {

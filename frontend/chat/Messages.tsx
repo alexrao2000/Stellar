@@ -202,10 +202,16 @@ function PlanCard({ session, thread, message, plan }: {
   const addAll = available.length > 1 && new Set(available.map(slotKey)).size === available.length;
   const { draft } = plan;
   return <div className="chat-plan">
+    {plan.indoor && (plan.indoor.saved || plan.indoor.start <= now
+      ? <span className="chat-plan-status">{plan.indoor.saved ? 'Indoor Session Added' : 'Time Passed'}</span>
+      : <button type="button" className="chat-button" disabled={progress?.busy}
+          onClick={() => void session.bookSlots(thread, message, plan, [plan.indoor!])}>
+          Add Indoor Session
+        </button>)}
     {rows.length ? <section className="chat-plan-suggestions">
       <header className="chat-plan-header">
         <h3 className="chat-plan-title"><Icon name="calendar" /><span>Suggested times</span></h3>
-        {addAll ? <button type="button" className="chat-button chat-plan-add-all" disabled={progress?.busy}
+        {addAll && !plan.provisional ? <button type="button" className="chat-button chat-plan-add-all" disabled={progress?.busy}
           aria-label={available.some(slot => slot.replacement) ? 'Apply ' + available.length + ' calendar changes' : (draft?.changed && !plan.rulesSaved ? 'Save rules and add ' : 'Add ') + available.length + ' times to Calendar'}
           onClick={() => void session.bookWithRules(thread, message, plan, available)}>{available.some(slot => slot.replacement) ? 'Apply all ' : draft?.changed && !plan.rulesSaved ? 'Save rules & add ' : 'Add all '}{available.length}</button> : null}
       </header>
@@ -220,11 +226,12 @@ function PlanCard({ session, thread, message, plan }: {
             <div className="chat-plan-details">
               <strong>{(plan.query.all_tasks || plan.query.tasks?.length) ? slot.taskTitle + ' · ' : ''}{session.labels.times(slot)}</strong>
               {Number.isFinite(slot.rain) ? <small className="chat-plan-meta">{slot.rain}% rain chance</small> : null}
+              {slot.indoor ? <small className="chat-plan-meta">Indoor Session</small> : null}
               {slot.replacement ? <small className="chat-plan-meta">Move {slot.replacement.title}{slot.replacement.has_guests ? ' · Guests may be notified' : ''}</small> : null}
             </div>
             {status
               ? <span className={'chat-plan-status' + (slot.saved ? ' is-saved' : '')}>{status}</span>
-              : <button type="button" className="chat-button chat-plan-add" disabled={progress?.busy}
+              : <button type="button" className="chat-button chat-plan-add" disabled={progress?.busy || plan.provisional}
                   aria-label={(slot.replacement ? 'Move ' : 'Add ') + slot.taskTitle + ' to Calendar · ' + session.labels.slot(slot)}
                   onClick={() => void session.bookWithRules(thread, message, plan, [slot])}><Icon name="plus" />{slot.replacement ? draft?.changed && !plan.rulesSaved ? 'Save & move' : 'Move' : draft?.changed && !plan.rulesSaved ? 'Save & add' : 'Add'}</button>}
           </li>;

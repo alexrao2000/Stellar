@@ -62,13 +62,13 @@ export async function write<T = unknown>(url: string, body: object, method = 'PO
 }
 
 export async function planTask(query: PlanQuery, tz: string, slots: SavedSlot[] = []): Promise<PlanResult> {
-  const planner = await import('/app-assets/chat-planner.js?v=5');
+  const planner = await import('/app-assets/chat-planner.js?v=6');
   return planner.planTask(query, tz, slots);
 }
 
-export function writeReservation(id: string, title: string, series: number, starts: string, ends: string) {
+export function writeReservation(id: string, title: string, series: number, starts: string, ends: string, indoor = false) {
   return write('/api/calendar/events', {
-    id, title, task_title: title, task_series_id: series, kind: 'task', starts_at: starts, ends_at: ends,
+    id, title: indoor ? title + ' (Indoors)' : title, task_title: title, task_series_id: series, kind: 'task', starts_at: starts, ends_at: ends,
   });
 }
 

@@ -20,6 +20,23 @@
     "plan": {"task": "Run", "duration_seconds": 1020, "start": "2026-12-06", "days": 5, "outdoor": true}
   },
   {
+    "id": "rain-all-day-check",
+    "level": "routine",
+    "prompt": "It looks like rain all day. Can I still fit a 10-minute outdoor run today before 5 PM?",
+    "plan": {"task": "Run", "duration_seconds": 600, "days": 1, "outdoor": true, "constraints": {"latest": 1020}}
+  },
+  {
+    "id": "indoor-exception",
+    "level": "routine",
+    "history": [
+      {"role": "user", "content": "Find an outdoor 10-minute run today."},
+      {"role": "assistant", "content": "Rain rules out the outdoor times. If you can run indoors, 3 PM is free."}
+    ],
+    "prompt": "What about a treadmill just this once? Keep my usual rules.",
+    "plan": {"task": "Run", "duration_seconds": 600, "days": 1, "outdoor": false, "temporary": true,
+      "constraints": {"weather": "any", "daylight_only": false}}
+  },
+  {
     "id": "exact-indoor-day",
     "level": "routine",
     "prompt": "Use the planner to find a 12-minute treadmill run for Saturday, December 5, 2026.",
